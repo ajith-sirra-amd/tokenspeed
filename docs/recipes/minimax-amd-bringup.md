@@ -204,6 +204,13 @@ rejection, activation quantization and weight conversion. This run uses writable
 AITER/FlyDSL caches and `AITER_FLYDSL_FORCE_REDUCE=1`. No comparison tolerance
 was relaxed. Full-model generation remains a separate validation gate.
 
+Run `47062863414` repeated the 31 expert checks and passed 14 model-construction
+and hardware-admission tests. TP8 server startup then exposed an indexer guard
+that rejected four index heads across eight ranks, although the fused projection
+already replicates index-query heads with KV heads. The indexer's local head
+geometry now follows that replication. Tests compare TP1/2/4/8 norm/RoPE outputs
+with the unsharded indexer and check projection sharding across those replicas.
+
 The experimental AITER adapter retains explicit shuffle metadata, converts the
 checkpoint's independent gate/up scales, uses MXFP8 dynamic activation
 quantization, and validates generalized SwiGLU alpha 1.702 / beta 1.0. Initial

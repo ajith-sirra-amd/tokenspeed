@@ -224,6 +224,16 @@ def main() -> None:
                 "runtime-model",
                 [str(Path("test/runtime/models/test_minimax_m3.py").resolve())],
             ),
+            (
+                "runtime-index-projection",
+                [
+                    str(
+                        Path(
+                            "test/runtime/test_minimax_m3_fused_qkv_indexer.py"
+                        ).resolve()
+                    )
+                ],
+            ),
         ]
         suites = model_suites if args.phase == "runtime" else suites + model_suites
     lanes = [suites[i :: len(eligible)] for i in range(len(eligible))]
