@@ -168,10 +168,8 @@ jobs:
             groups+=(--group-add "$(stat -c %g "$device")")
           done
           docker run --rm --name "$container" --user "$(id -u):$(id -g)" \
-            --cap-add SYS_PTRACE --security-opt seccomp=unconfined \
             "${groups[@]}" --device /dev/kfd --device /dev/dri --shm-size 1g \
             --mount "type=bind,src=$GITHUB_WORKSPACE/test/ci_system/minimax_amd_profiler_probe.py,dst=/probe.py,readonly" \
-            --mount "type=bind,src=$GITHUB_WORKSPACE/test/ci_system/minimax_amd_attach_probe.py,dst=/attach_probe.py,readonly" \
             --mount "type=bind,src=$GITHUB_WORKSPACE/test/ci_system/minimax_amd_profiler_workload.py,dst=/minimax_amd_profiler_workload.py,readonly" \
             --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/runtime-src,readonly" \
             --mount "type=bind,src=$environment_dir,dst=/runner-env" \
@@ -182,7 +180,12 @@ jobs:
             --env AITER_JIT_DIR=/runner-env/aiter-jit --env AITER_ROOT_DIR=/runner-env/aiter-cpp \
             --entrypoint bash "$runtime_image" -ec '
               source /runner-env/kernel/bin/activate
-              python /attach_probe.py --output /results
+              c++ -std=c++17 -shared -fPIC -pthread /runtime-src/test/ci_system/minimax_amd_profiler_worker.cpp -o /tmp/minimax-profiler-worker.so
+              for all_threads in 0 1; do
+                for initialize_on_main in 0 1; do
+                  python /probe.py --output /results --all-threads "$all_threads" --registration ts --profile-thread native --native-worker-library /tmp/minimax-profiler-worker.so --initialize-on-main "$initialize_on_main" --with-stack 0 --runtime-import tokenspeed.runtime.engine.rust_host --workload triton
+                done
+              done
             '
       - name: Save profiler probe evidence
         if: always()

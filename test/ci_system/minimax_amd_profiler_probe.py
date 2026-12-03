@@ -21,6 +21,7 @@
 """Probe ROCm GPU tracing from a forward thread without loading a model."""
 
 import argparse
+import ctypes
 import importlib
 import json
 import os
@@ -37,7 +38,10 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--all-threads", type=int, choices=(0, 1), required=True)
     parser.add_argument("--registration", choices=("ts", "enabled"), required=True)
-    parser.add_argument("--profile-thread", choices=("main", "worker"), required=True)
+    parser.add_argument(
+        "--profile-thread", choices=("main", "worker", "native"), required=True
+    )
+    parser.add_argument("--native-worker-library", type=Path)
     parser.add_argument("--initialize-on-main", type=int, choices=(0, 1), required=True)
     parser.add_argument("--with-stack", type=int, choices=(0, 1), required=True)
     parser.add_argument("--workload", choices=("torch", "triton"), required=True)
@@ -126,7 +130,46 @@ def main():
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         pool.submit(forward).result()
-        if args.profile_thread == "worker":
+        if args.profile_thread == "native":
+            if args.native_worker_library is None:
+                raise ValueError("Native capture requires --native-worker-library")
+            # Rust's host attaches Python separately for each callback. A native
+            # thread calling through ctypes reproduces that interpreter lifetime.
+            native = ctypes.CDLL(str(args.native_worker_library))
+            callback_type = ctypes.CFUNCTYPE(None, ctypes.c_int)
+            native.run_worker.argtypes = [callback_type]
+            native.run_worker.restype = None
+            profiler = torch.profiler.profile(
+                activities=[
+                    torch.profiler.ProfilerActivity.CPU,
+                    torch.profiler.ProfilerActivity.CUDA,
+                ],
+                with_stack=bool(args.with_stack),
+                record_shapes=True,
+                **options,
+            )
+            failures = []
+
+            @callback_type
+            def callback(step):
+                if failures:
+                    return
+                try:
+                    if step == 0:
+                        torch.cuda.set_device(0)
+                        report["capture_thread"] = threading.get_ident()
+                        profiler.start()
+                    elif step == 1:
+                        forward()
+                    else:
+                        profiler.stop()
+                except Exception as exc:
+                    failures.append(exc)
+
+            native.run_worker(callback)
+            if failures:
+                raise RuntimeError("Native profiler callback failed") from failures[0]
+        elif args.profile_thread == "worker":
             profiler = pool.submit(capture, forward).result()
         else:
             profiler = capture(lambda: pool.submit(forward).result())

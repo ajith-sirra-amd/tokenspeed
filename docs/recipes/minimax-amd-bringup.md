@@ -367,10 +367,12 @@ embedded metadata and writes a repaired copy under `traces/repaired/`.
 Reports list repair counts. Unrelated corruption and captures without actual
 GPU kernels still fail validation.
 
-The current `profiler_probe` job checks ROCprofiler's five-second attach mode
-against its own small Torch/Triton workload. It requires nonempty kernel CSV
-output before that collector can be used for a full model profile. This debug
-container permits ptrace within its own PID namespace; it does not attach to
-other jobs. The earlier Torch probe remains available as a diagnostic script.
-The probe child starts with `ROCP_TOOL_ATTACH=1`, which enables the SDK's
-attachment thread before HIP initialization.
+The current `profiler_probe` job tests a native C++ thread that attaches and
+releases Python separately for start, GPU work, and stop callbacks, matching
+the Rust host's interpreter lifecycle. It checks ordinary and all-thread
+profiling, with and without main-thread initialization.
+
+`minimax_amd_attach_probe.py` separately checks ROCprofiler attachment to its
+own tiny Torch/Triton child. The child starts with `ROCP_TOOL_ATTACH=1` before
+HIP initialization. This collector remains experimental: the installed image
+did not create its attachment thread, so it is not used for full profiles.
