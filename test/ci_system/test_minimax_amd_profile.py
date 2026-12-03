@@ -56,7 +56,7 @@ def test_summary_combines_ranks_and_excludes_cpu_and_copies(tmp_path):
             [event("gemm", "kernel", 2000), event("attention", "kernel", 1000)],
         ),
     ]
-    result = summarize_kernels(paths, expected_ranks=2)
+    result = summarize_kernels(paths, expected_ranks=2, expected_stages=("",))
     assert result["total_kernel_ms"] == 4
     assert result["top_10"][0] == {
         "kernel": "gemm",
@@ -71,16 +71,33 @@ def test_summary_combines_ranks_and_excludes_cpu_and_copies(tmp_path):
 def test_cpu_only_capture_is_rejected(tmp_path):
     path = trace(tmp_path, 0, [event("aten::mm", "cpu_op", 1000)])
     with pytest.raises(ValueError, match="No GPU kernel events"):
-        summarize_kernels([path], expected_ranks=1)
+        summarize_kernels([path], expected_ranks=1, expected_stages=("",))
 
 
 def test_missing_rank_is_rejected(tmp_path):
     path = trace(tmp_path, 0, [event("gemm", "kernel", 1000)])
     with pytest.raises(ValueError, match="Expected TP ranks"):
-        summarize_kernels([path], expected_ranks=2)
+        summarize_kernels([path], expected_ranks=2, expected_stages=("",))
 
 
 def test_duplicate_rank_is_rejected(tmp_path):
     path = trace(tmp_path, 0, [event("gemm", "kernel", 1000)])
     with pytest.raises(ValueError, match="duplicate TP trace"):
-        summarize_kernels([path, path], expected_ranks=2)
+        summarize_kernels([path, path], expected_ranks=2, expected_stages=("",))
+
+
+def test_stage_capture_requires_prefill_and_decode_for_every_rank(tmp_path):
+    path = trace(tmp_path, 0, [event("gemm", "kernel", 1000)])
+    prefill = path.with_name("minimax-TP0-EXTEND.trace.json.gz")
+    path.rename(prefill)
+    with pytest.raises(ValueError, match="Expected TP ranks and stages"):
+        summarize_kernels(
+            [prefill], expected_ranks=1, expected_stages=("EXTEND", "DECODE")
+        )
+    decode = tmp_path / "minimax-TP0-DECODE.trace.json.gz"
+    decode.write_bytes(prefill.read_bytes())
+    summary = summarize_kernels(
+        [prefill, decode], expected_ranks=1, expected_stages=("EXTEND", "DECODE")
+    )
+    assert summary["total_kernel_ms"] == 2
+    assert summary["tp_ranks"] == [0]

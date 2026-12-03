@@ -91,15 +91,17 @@ The `MiniMax TokenSpeed AMD bring-up` workflow has explicit phases:
   exact client/server commands, request data, metrics snapshots and incremental
   `benchmark-summary.json` / `.csv`. Input throughput includes cached tokens.
   Run names use `MiniMax 3.1 | MI355X | TP8 8K-1K C1-64` (or MI350X).
-- `profile`: repeat the model correctness gate, measure a short unprofiled
-  C4 chat workload (8 requests, maximum 64 output tokens), then capture the
-  first 12 forwards of a separate C4 workload with TokenSpeed's profiler.
-  This is a diagnostic workload, not a tuned throughput baseline. The server
-  explicitly enables ROCm tool registration with `HSA_TOOLS_DISABLE_REGISTER=0`.
-  Reports require actual GPU kernel events from all eight TP ranks; CPU-only
-  traces fail validation. Artifacts include the requests and timings, compressed
-  traces, `kernel-summary.json`, and `top-10-kernels.csv`. Kernel percentages
-  use summed device kernel duration across ranks, not elapsed wall time.
+- `profile`: use the benchmark server limits and precision, repeat the chat
+  correctness gate, then capture C64 with 8,192-token prompts and 5,734 shared
+  prefix tokens. Warm the prefix and a 16-output-token batch first. The measured
+  benchmark stays separate: profile requests generate only 32 tokens, long
+  enough for 12 prefill and 12 decode forwards using `profile_by_stage`.
+  The server enables ROCm tool registration with `HSA_TOOLS_DISABLE_REGISTER=0`.
+  Require genuine GPU kernels from all eight TP ranks in both stages; missing
+  ranks or CPU-only traces fail validation. Artifacts contain requests, traces,
+  `kernel-summary.json`, combined `top-10-kernels.csv`, and separate
+  `top-10-kernels-extend.csv` / `top-10-kernels-decode.csv`. Percentages use
+  summed captured kernel durations, not benchmark wall time or workload shares.
 - `accuracy`: repeat the smoke validation, then use the existing
   `test/single_request_benchmark/gsm8k_decode.py` chat client on the first 32
   GSM8K test questions. It runs greedy generation at concurrency four, with

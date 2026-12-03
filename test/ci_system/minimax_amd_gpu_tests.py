@@ -285,7 +285,7 @@ def main() -> None:
                 timeout=(
                     6600
                     if args.phase == "benchmark"
-                    else 3300 if args.phase == "accuracy" else 1500
+                    else 3300 if args.phase in ("accuracy", "profile") else 1500
                 ),
             )
 
