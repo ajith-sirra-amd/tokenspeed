@@ -176,6 +176,7 @@ def main() -> None:
             "smoke",
             "accuracy",
             "benchmark",
+            "paths",
             "profile",
         ),
         required=True,
@@ -183,7 +184,7 @@ def main() -> None:
     args = parser.parse_args()
     if args.idle_wait_seconds < 0:
         parser.error("--idle-wait-seconds must be nonnegative")
-    if args.phase in ("experts", "smoke", "accuracy", "benchmark", "profile"):
+    if args.phase in ("experts", "smoke", "accuracy", "benchmark", "paths", "profile"):
         spec = importlib.util.find_spec("aiter")
         if spec is None or spec.origin is None:
             raise RuntimeError("The expert phase requires an installed AITER package")
@@ -204,10 +205,12 @@ def main() -> None:
         args.output,
         timeout_seconds=args.idle_wait_seconds,
         required_devices=(
-            8 if args.phase in ("smoke", "accuracy", "benchmark", "profile") else 1
+            8
+            if args.phase in ("smoke", "accuracy", "benchmark", "paths", "profile")
+            else 1
         ),
     )
-    if args.phase in ("smoke", "accuracy", "benchmark", "profile"):
+    if args.phase in ("smoke", "accuracy", "benchmark", "paths", "profile"):
         from test.ci_system.minimax_amd_smoke import attention_backend
 
         print(f"Validated attention backend: {attention_backend()}", flush=True)
@@ -216,7 +219,7 @@ def main() -> None:
         if args.phase == "conversion"
         else SUITES
     )
-    if args.phase in ("experts", "smoke", "accuracy", "benchmark", "profile"):
+    if args.phase in ("experts", "smoke", "accuracy", "benchmark", "paths", "profile"):
         expert_test = "amd/gfx950/ops/moe/test_aiter_minimax_mxfp8.py"
         suites = [
             (
@@ -234,7 +237,7 @@ def main() -> None:
             SUITES[6],
             ("expert-conversion", ["ops/test_nvfp4_to_mxfp8.py"]),
         ]
-    if args.phase in ("runtime", "smoke", "accuracy", "benchmark", "profile"):
+    if args.phase in ("runtime", "smoke", "accuracy", "benchmark", "paths", "profile"):
         model_suites = [
             (
                 "runtime-model",
@@ -265,7 +268,7 @@ def main() -> None:
     )
     if not all(result["success"] for result in results):
         raise SystemExit(1)
-    if args.phase in ("smoke", "accuracy", "benchmark", "profile"):
+    if args.phase in ("smoke", "accuracy", "benchmark", "paths", "profile"):
         with (args.output / "smoke.log").open("w") as log:
             subprocess.run(
                 [
@@ -291,7 +294,9 @@ def main() -> None:
                 timeout=(
                     6600
                     if args.phase == "benchmark"
-                    else 3300 if args.phase in ("accuracy", "profile") else 1500
+                    else (
+                        3300 if args.phase in ("accuracy", "paths", "profile") else 1500
+                    )
                 ),
             )
 

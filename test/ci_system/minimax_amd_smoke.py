@@ -150,11 +150,11 @@ def run_smoke(
         "--moe-backend",
         "aiter_mxfp8",
         "--max-model-len",
-        "10240" if validation in ("benchmark", "profile") else "4096",
+        "10240" if validation in ("benchmark", "paths", "profile") else "4096",
         "--max-total-tokens",
-        "655360" if validation in ("benchmark", "profile") else "16384",
+        "655360" if validation in ("benchmark", "paths", "profile") else "16384",
         "--max-num-seqs",
-        "64" if validation in ("benchmark", "profile") else "8",
+        "64" if validation in ("benchmark", "paths", "profile") else "8",
         "--chunked-prefill-size",
         "512",
         *execution_args(execution_mode),
@@ -166,7 +166,7 @@ def run_smoke(
         "--port",
         "8080",
     ]
-    if validation in ("benchmark", "profile"):
+    if validation in ("benchmark", "paths", "profile"):
         command.extend(
             [
                 "--enable-prefix-caching",
@@ -294,6 +294,12 @@ def run_smoke(
                     execution_mode=execution_mode,
                     tp=tp,
                 )
+            if validation == "paths":
+                from test.ci_system.minimax_amd_paths import validate_server_paths
+
+                validate_server_paths(
+                    base, output, snapshot, tp=tp, execution_mode=execution_mode
+                )
             if validation == "profile":
                 from test.ci_system.minimax_amd_profile import profile_server
 
@@ -378,7 +384,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--validation",
-        choices=("smoke", "accuracy", "benchmark", "profile"),
+        choices=("smoke", "accuracy", "benchmark", "paths", "profile"),
         required=True,
     )
     args = parser.parse_args()
