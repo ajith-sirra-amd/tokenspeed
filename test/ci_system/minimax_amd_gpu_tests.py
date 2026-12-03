@@ -112,7 +112,7 @@ def run_lane(device: int, suites: list, output: Path) -> list[dict]:
             ROCR_VISIBLE_DEVICES=str(device),
             HIP_VISIBLE_DEVICES="0",
             CUDA_VISIBLE_DEVICES="0",
-            TRITON_CACHE_DIR=f"/tmp/triton-gpu-{device}",
+            TRITON_CACHE_DIR=f"{os.environ['TRITON_CACHE_DIR']}/gpu-{device}",
         )
         report = output / f"{name}.xml"
         command = [

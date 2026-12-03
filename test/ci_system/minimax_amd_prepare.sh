@@ -63,7 +63,7 @@ common=(--user "$(id -u):$(id -g)"
     --workdir /workspace
     -e PYTHONUNBUFFERED=1 -e PIP_INDEX_URL=https://pypi.org/simple
     -e PIP_RETRIES=1 -e PIP_TIMEOUT=30 -e PIP_CACHE_DIR=/tmp/pip-cache
-    -e XDG_CACHE_HOME=/tmp/xdg-cache -e TRITON_CACHE_DIR=/tmp/triton-cache)
+    -e XDG_CACHE_HOME=/tmp/xdg-cache)
 if [[ "$stage" == setup ]]; then
     docker run --rm "${common[@]}" --entrypoint python3 "$image_id" \
         test/ci_system/minimax_amd_checkpoint.py inspect --output /results/environment.json
@@ -149,6 +149,7 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
     -e AITER_ROOT_DIR=/runner-env/aiter-cpp \
     -e FLYDSL_RUNTIME_CACHE_DIR=/runner-env/flydsl-cache \
     -e AITER_FLYDSL_FORCE_REDUCE=1 \
+    -e TRITON_CACHE_DIR=/runner-env/triton-cache \
     -e TORCH_EXTENSIONS_DIR=/runner-env/torch-extensions \
     -e PYTHONPATH=/workspace/tokenspeed-kernel/python:/workspace/tokenspeed-kernel-amd/python \
     --entrypoint bash "$image_id" -ec '
@@ -179,6 +180,7 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
         python -m pytest -q test/ci_system/test_minimax_amd_gpu_admission.py
         if [[ "$BRINGUP_PHASE" == runtime || "$BRINGUP_PHASE" == smoke || "$BRINGUP_PHASE" == accuracy ]]; then
             timeout 3000 bash test/ci_system/minimax_amd_install_runtime.sh
+            python -c "from test.ci_system.minimax_amd_smoke import attention_backend; print(attention_backend())"
         fi
         if [[ "$BRINGUP_PHASE" == accuracy ]]; then
             timeout 300 python -m pip install pyarrow

@@ -222,6 +222,15 @@ with the unsharded indexer and check projection sharding across those replicas.
 The GPU indexer test keeps the RoPE table in FP32 while casting only its norm
 weights to BF16, matching the attention-prologue precision contract.
 
+Run `47065349250` passed 60 expert, model and projection checks, including the
+TP8 indexer comparisons. The full server loaded its weights but then rejected
+the launcher's obsolete `triton_attn` name. The launcher now uses `triton` for
+the dense sub-backend, with registry validation during CPU setup and before
+server launch. Sparse layers continue through MSA. Generation is still pending.
+Triton compilation caches now persist with the image-specific environment,
+including separate GPU-test lanes, to avoid recompiling unchanged kernels on
+every retry.
+
 The experimental AITER adapter retains explicit shuffle metadata, converts the
 checkpoint's independent gate/up scales, uses MXFP8 dynamic activation
 quantization, and validates generalized SwiGLU alpha 1.702 / beta 1.0. Initial

@@ -37,6 +37,17 @@ from pathlib import Path
 from test.ci_system.minimax_amd_checkpoint import MODEL, REVISION, verify_snapshot
 
 
+def attention_backend() -> str:
+    """Resolve the bring-up backend before loading the full checkpoint."""
+    from tokenspeed.runtime.layers.attention.registration import (
+        validate_attention_backend_name,
+    )
+
+    backend = "triton"
+    validate_attention_backend_name(backend, flag="--attention-backend")
+    return backend
+
+
 def request_json(url: str, payload: dict | None, *, timeout: float) -> dict:
     request = urllib.request.Request(
         url,
@@ -75,7 +86,7 @@ def run_smoke(cache: Path, output: Path, *, validation: str) -> None:
         "--kv-cache-dtype",
         "bfloat16",
         "--attention-backend",
-        "triton_attn",
+        attention_backend(),
         "--moe-backend",
         "aiter_mxfp8",
         "--max-model-len",
