@@ -168,8 +168,11 @@ jobs:
             --env HSA_TOOLS_DISABLE_REGISTER=0 --env PYTHONUNBUFFERED=1 \
             --entrypoint bash "$MINIMAX_IMAGE" -ec '
               for all_threads in 0 1; do
-                python3 /probe.py --output /results --all-threads "$all_threads" --registration ts
-                ROCPROFILER_REGISTER_ENABLED=1 python3 /probe.py --output /results --all-threads "$all_threads" --registration enabled
+                for with_stack in 0 1; do
+                  python3 /probe.py --output /results --all-threads "$all_threads" --registration ts --profile-thread main --initialize-on-main 0 --with-stack "$with_stack"
+                  python3 /probe.py --output /results --all-threads "$all_threads" --registration ts --profile-thread worker --initialize-on-main 0 --with-stack "$with_stack"
+                  python3 /probe.py --output /results --all-threads "$all_threads" --registration ts --profile-thread worker --initialize-on-main 1 --with-stack "$with_stack"
+                done
               done
             '
       - name: Save profiler probe evidence

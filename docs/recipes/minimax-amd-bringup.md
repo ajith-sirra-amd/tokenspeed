@@ -345,7 +345,12 @@ and deleted from Actions after their measurements have been consumed.
 
 The `profiler_probe` phase reserves the host but runs only small matrix
 operations on GPU 0, without model weights. It compares ordinary profiling
-with `profile_all_threads=True`, with and without explicit ROCprofiler
-registration. It records actual GPU-event counts, profiler library paths,
+with `profile_all_threads=True`, starting/stopping on the main or forward
+thread, and warming up Kineto on the main thread before worker capture.
+Each case runs in a fresh process, with and without stack recording. A
+JSON-containing forward annotation also checks Chrome-export escaping;
+invalid traces are retained and reported alongside independent event-API
+GPU counts. Probe success means the experiments completed, not that every
+variant captured GPU events. It records profiler library paths,
 and supported activities so a broken collector is diagnosed before another
 full model profile. It refuses any GPU with 2 GiB already allocated.
