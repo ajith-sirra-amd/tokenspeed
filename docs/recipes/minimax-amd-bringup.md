@@ -228,6 +228,8 @@ the launcher's obsolete `triton_attn` name. The launcher now uses `triton` for
 the dense sub-backend, with registry validation at GPU-phase entry and before
 server launch. This check needs a visible GPU because TokenSpeed's registry
 detects the platform when imported; the CPU-only setup phase cannot import it.
+The GPU driver runs as a module from the checkout root so its shared bring-up
+helpers resolve through the same package path as the smoke client.
 Sparse layers continue through MSA. Generation is still pending.
 Triton compilation caches now persist with the image-specific environment,
 including separate GPU-test lanes, to avoid recompiling unchanged kernels on

@@ -188,7 +188,7 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
         fi
         exit 0
     fi
-    python test/ci_system/minimax_amd_gpu_tests.py --output /results --phase "$BRINGUP_PHASE" --idle-wait-seconds 900
+    python -m test.ci_system.minimax_amd_gpu_tests --output /results --phase "$BRINGUP_PHASE" --idle-wait-seconds 900
 ' > "$log_file" 2>&1 &
 kernel_pid=$!
 
