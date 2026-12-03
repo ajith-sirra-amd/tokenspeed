@@ -20,7 +20,7 @@
 
 """Reject empty or non-generating server responses in the MiniMax smoke check."""
 
-from test.ci_system.minimax_amd_smoke import check_completion
+from test.ci_system.minimax_amd_smoke import check_chat_answer, check_completion
 
 import pytest
 
@@ -52,3 +52,31 @@ def test_generated_text_and_usage_are_retained():
 def test_non_generating_response_fails(text, prompt_tokens, completion_tokens):
     with pytest.raises(ValueError):
         check_completion(response(text, prompt_tokens, completion_tokens))
+
+
+def chat_response(text, *, completion_tokens=3):
+    return {
+        "choices": [{"message": {"content": text}}],
+        "usage": {"prompt_tokens": 20, "completion_tokens": completion_tokens},
+    }
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Paris", "Paris.", '"Paris"', "<mm:think>The city is Paris.</mm:think>Paris"],
+)
+def test_chat_answer_accepts_the_requested_fact(text):
+    assert check_chat_answer(chat_response(text), "Paris") == text
+
+
+@pytest.mark.parametrize(
+    "text", [None, "", "London", "Paris invoke invoke 0x00", "<mm:think>Paris"]
+)
+def test_chat_answer_rejects_missing_wrong_or_garbled_answers(text):
+    with pytest.raises(ValueError):
+        check_chat_answer(chat_response(text), "Paris")
+
+
+def test_chat_answer_requires_generation_usage():
+    with pytest.raises(ValueError, match="usage"):
+        check_chat_answer(chat_response("Paris", completion_tokens=0), "Paris")

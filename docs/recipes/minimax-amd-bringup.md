@@ -58,7 +58,10 @@ The `MiniMax TokenSpeed MI350X bring-up` workflow has explicit phases:
   the expert and model-construction suites. Only if every suite passes, start
   a fresh target-only TP8 server with BF16 cache, eager execution, 4K maximum
   context, 16K total cache tokens and eight sequence slots. Three short
-  completion requests cover sequential and concurrent generation. Startup is
+  completion requests cover sequential and concurrent generation, followed by
+  three chat requests using the checkpoint template and low reasoning effort.
+  The chat gate requires short known answers (Paris, 2, Earth), and saves wrong
+  responses before failing. Startup is
   limited to 15 minutes. Commands, server logs and responses are artifacts;
   successful smoke execution is not an accuracy or throughput benchmark.
 - `accuracy`: repeat the smoke validation, then use the existing
@@ -237,6 +240,11 @@ requires MHA-specific options. The wrapper now constructs an MHA compute
 configuration for dense leaves, preserving the shared MSA cache and forwarding
 the dense softmax threshold. Regression coverage binds the real dense and
 sparse leaves to an MSA pool, including default and explicit Triton selection.
+Run `47071934561` passed all 64 checks and completed raw generation on TP8.
+The raw responses were garbled, so this establishes server execution only.
+The follow-up chat gate distinguishes untemplated completion behavior from
+incorrect inference before spending time on the GSM8K evaluation. Model
+correctness and throughput remain unvalidated.
 Triton compilation caches now persist with the image-specific environment,
 including separate GPU-test lanes, to avoid recompiling unchanged kernels on
 every retry.

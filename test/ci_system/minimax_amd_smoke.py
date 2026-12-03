@@ -69,6 +69,20 @@ def check_completion(response: dict) -> str:
     return text
 
 
+def check_chat_answer(response: dict, expected: str) -> str:
+    """Require the requested short answer, retaining any visible reasoning."""
+    text = response["choices"][0]["message"]["content"]
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("The chat response contains no answer")
+    usage = response["usage"]
+    if usage["prompt_tokens"] <= 0 or usage["completion_tokens"] <= 0:
+        raise ValueError("The chat response has invalid token usage")
+    answer = text.rsplit("</mm:think>", 1)[-1].strip().strip(".!\"'`").casefold()
+    if answer != expected.casefold():
+        raise ValueError(f"Expected chat answer {expected!r}, got {text!r}")
+    return text
+
+
 def run_smoke(cache: Path, output: Path, *, validation: str) -> None:
     snapshot = cache / f"models--{MODEL.replace('/', '--')}" / "snapshots" / REVISION
     checkpoint = verify_snapshot(snapshot)
@@ -164,6 +178,47 @@ def run_smoke(cache: Path, output: Path, *, validation: str) -> None:
             }
             (output / "smoke-results.json").write_text(json.dumps(report, indent=2))
             print(json.dumps(report), flush=True)
+            chat_cases = [
+                (
+                    "What is the capital of France? Answer with only the city name.",
+                    "Paris",
+                ),
+                ("What is 1 + 1? Answer with only the digit.", "2"),
+                ("Which planet do humans live on? Answer with only its name.", "Earth"),
+            ]
+
+            def chat(case: tuple[str, str]) -> dict:
+                prompt, expected = case
+                before = time.monotonic()
+                response = request_json(
+                    f"{base}/v1/chat/completions",
+                    {
+                        "model": "minimax-m3.1-flash",
+                        "messages": [{"role": "user", "content": prompt}],
+                        "max_tokens": 128,
+                        "temperature": 0,
+                        "chat_template_kwargs": {"reasoning_effort": "low"},
+                    },
+                    timeout=180,
+                )
+                result = {
+                    "prompt": prompt,
+                    "expected": expected,
+                    "elapsed_seconds": time.monotonic() - before,
+                    "response": response,
+                }
+                print(json.dumps(result), flush=True)
+                return result
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                chat_results = list(pool.map(chat, chat_cases))
+            # Retain wrong answers before failing the gate; token generation
+            # alone must not promote garbled output to an accuracy run.
+            (output / "chat-results.json").write_text(
+                json.dumps(chat_results, indent=2)
+            )
+            for result in chat_results:
+                check_chat_answer(result["response"], result["expected"])
             if validation == "accuracy":
                 evaluation = [
                     sys.executable,
