@@ -18,7 +18,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Capture prefill and decode kernels for the TP8 8K shared-prefix workload."""
+"""Capture prefill and decode kernels for the 8K shared-prefix workload."""
 
 from __future__ import annotations
 
@@ -34,13 +34,13 @@ from pathlib import Path
 
 
 def check_profile_started(response: dict) -> None:
-    """Require the gateway to start profiling on our one TP8 engine."""
+    """Require the gateway to start profiling on our one engine replica."""
     if (
         response["status"] != "success"
         or response["total_workers"] != 1
         or response["workers_profiled"] != 1
     ):
-        raise RuntimeError(f"Profiler did not start on the TP8 engine: {response}")
+        raise RuntimeError(f"Profiler did not start on the engine: {response}")
 
 
 def read_trace(path: Path) -> tuple[list[dict], int]:
@@ -132,7 +132,9 @@ def summarize_kernels(
     }
 
 
-def profile_server(base: str, output: Path, model_path: Path, *, hardware: str) -> None:
+def profile_server(
+    base: str, output: Path, model_path: Path, *, hardware: str, tp: int
+) -> None:
     from test.ci_system.minimax_amd_benchmark import INPUT_TOKENS, PREFIX_TOKENS
     from test.ci_system.minimax_amd_smoke import request_json
 
@@ -146,6 +148,7 @@ def profile_server(base: str, output: Path, model_path: Path, *, hardware: str) 
     prefix = rng.choices(allowed, k=PREFIX_TOKENS)
     plan = {
         "hardware": hardware,
+        "tp": tp,
         "concurrency": 64,
         "input_tokens": INPUT_TOKENS,
         "shared_prefix_tokens": PREFIX_TOKENS,
@@ -204,13 +207,13 @@ def profile_server(base: str, output: Path, model_path: Path, *, hardware: str) 
     (output / "profile-requests.json").write_text(json.dumps(results, indent=2))
     paths = sorted(trace_dir.glob("*.trace.json.gz"))
     summary = summarize_kernels(
-        paths, expected_ranks=8, expected_stages=("EXTEND", "DECODE")
+        paths, expected_ranks=tp, expected_stages=("EXTEND", "DECODE")
     )
     summary.update(plan)
     summary["by_stage"] = {
         stage: summarize_kernels(
             [p for p in paths if p.name.endswith(f"-{stage}.trace.json.gz")],
-            expected_ranks=8,
+            expected_ranks=tp,
             expected_stages=(stage,),
         )
         for stage in ("EXTEND", "DECODE")

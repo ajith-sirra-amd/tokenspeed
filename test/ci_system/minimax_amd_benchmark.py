@@ -18,7 +18,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Run the stock EvalScope client for a fixed-length TP8 throughput sweep."""
+"""Run the stock EvalScope client for a fixed-length throughput sweep."""
 
 from __future__ import annotations
 
@@ -79,8 +79,12 @@ def cache_hit_percent(before: dict, after: dict) -> float:
     return 100 * hits / delta["prompt"]
 
 
-def benchmark_row(summary: dict, *, concurrency: int, cache_percent: float) -> dict:
+def benchmark_row(
+    summary: dict, *, concurrency: int, cache_percent: float, tp: int
+) -> dict:
     """Reject incomplete or wrong-length workloads before reporting throughput."""
+    if tp not in (4, 8):
+        raise ValueError("MiniMax AMD validation supports TP4 and TP8")
     if summary["Concurrency"] != concurrency:
         raise ValueError("Unexpected concurrency in client result")
     if summary["Success Requests"] <= 0 or summary["Failed Requests"] != 0:
@@ -104,7 +108,7 @@ def benchmark_row(summary: dict, *, concurrency: int, cache_percent: float) -> d
         * summary["Success Requests"]
         / duration,
         "output_tokens_per_second": output_tps,
-        "output_tokens_per_second_per_gpu": output_tps / 8,
+        "output_tokens_per_second_per_gpu": output_tps / tp,
         "decode_tokens_per_second_per_user": 1000 / tpot,
         "mean_ttft_ms": summary["Avg TTFT (ms)"],
         "mean_tpot_ms": tpot,
@@ -120,6 +124,7 @@ def benchmark_server(
     hardware: str,
     concurrencies: tuple[int, ...],
     execution_mode: str,
+    tp: int,
 ) -> None:
     """Submit for five minutes per point, then drain complete 1K outputs."""
     client = "/runner-env/evalscope/bin/evalscope"
@@ -157,7 +162,7 @@ def benchmark_server(
     ]
     plan = {
         "hardware": hardware,
-        "tp": 8,
+        "tp": tp,
         "input_tokens": INPUT_TOKENS,
         "output_tokens": OUTPUT_TOKENS,
         "shared_prefix_tokens": PREFIX_TOKENS,
@@ -255,6 +260,7 @@ def benchmark_server(
             summary,
             concurrency=concurrency,
             cache_percent=cache_hit_percent(before, after),
+            tp=tp,
         )
         rows.append(row)
         (output / "benchmark-summary.json").write_text(

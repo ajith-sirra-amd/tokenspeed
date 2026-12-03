@@ -66,7 +66,7 @@ The `MiniMax TokenSpeed AMD bring-up` workflow has explicit phases:
   the full checkpoint or serve requests.
 - `smoke`: build the runtime, require all eight GPUs to be available, then run
   the expert and model-construction suites. Only if every suite passes, start
-  a fresh target-only TP8 server with BF16 cache, eager execution, 4K maximum
+  a fresh target-only server at the selected `tp=4` or `tp=8` with BF16 cache, eager execution, 4K maximum
   context, 16K total cache tokens and eight sequence slots. Three short
   completion requests cover sequential and concurrent generation, followed by
   three chat requests using the checkpoint template and low reasoning effort.
@@ -74,7 +74,7 @@ The `MiniMax TokenSpeed AMD bring-up` workflow has explicit phases:
   responses before failing. Startup is
   limited to 15 minutes. Commands, server logs and responses are artifacts;
   successful smoke execution is not an accuracy or throughput benchmark.
-- `benchmark`: run a target-only TP8 fixed-length sweep with the stock
+- `benchmark`: run a target-only TP4 or TP8 fixed-length sweep with the stock
   `evalscope perf` executable, pinned to EvalScope 1.15.1 in an isolated client
   environment. Each prompt is exactly 8,192 token IDs: 5,734 shared prefix
   tokens plus 2,458 suffix tokens. `ignore_eos` and minimum/maximum output
@@ -107,15 +107,21 @@ The `MiniMax TokenSpeed AMD bring-up` workflow has explicit phases:
   a 512-token prefill graph bucket, matching the prefill chunk limit. This is
   a separate experiment: verify prefill capture/replay in the server log and
   pass the chat and kernel gates before comparing throughput or TTFT.
-Run names include the GPU type, selected concurrencies and execution mode.
+Run names include the GPU type, TP size, selected concurrencies and execution mode.
+Select `tp=4` for the SA comparison; `tp=8` retains the portability baseline.
+The host remains exclusively reserved and must pass the same eight-GPU idle
+admission gate before kernel tests. The serving process uses only the selected
+TP size; throughput per GPU divides by that size, and profiling requires exactly
+that many rank traces for each stage. TP4 and TP8 require separate GPU validation.
+The SA comparison is still affected by workload, cache, precision and speculation.
 - `profile`: use the benchmark server limits and precision, repeat the chat
   correctness gate, require the gateway to acknowledge profiling on the single
-  TP8 engine, then capture C64 with 8,192-token prompts and 5,734 shared
+  engine replica, then capture C64 with 8,192-token prompts and 5,734 shared
   prefix tokens. Warm the prefix and a 16-output-token batch first. The measured
   benchmark stays separate: profile requests generate only 32 tokens, long
   enough for 12 prefill and 12 decode forwards using `profile_by_stage`.
   The server enables ROCm tool registration with `HSA_TOOLS_DISABLE_REGISTER=0`.
-  Require genuine GPU kernels from all eight TP ranks in both stages; missing
+  Require genuine GPU kernels from all selected TP ranks in both stages; missing
   ranks or CPU-only traces fail validation. Artifacts contain requests, traces,
   `kernel-summary.json`, combined `top-10-kernels.csv`, and separate
   `top-10-kernels-extend.csv` / `top-10-kernels-decode.csv`. Percentages use

@@ -100,10 +100,13 @@ def client_summary():
     }
 
 
-def test_throughput_uses_duration_including_drain(client_summary):
-    row = benchmark_row(client_summary, concurrency=8, cache_percent=68.75)
+@pytest.mark.parametrize("tp,expected_per_gpu", [(4, 64), (8, 32)])
+def test_throughput_uses_duration_and_allocated_gpus(
+    client_summary, tp, expected_per_gpu
+):
+    row = benchmark_row(client_summary, concurrency=8, cache_percent=68.75, tp=tp)
     assert row["input_tokens_per_second"] == 2048
-    assert row["output_tokens_per_second_per_gpu"] == 32
+    assert row["output_tokens_per_second_per_gpu"] == expected_per_gpu
     assert row["decode_tokens_per_second_per_user"] == 40
     assert row["prefix_cache_hit_percent"] == 68.75
 
@@ -122,4 +125,12 @@ def test_throughput_uses_duration_including_drain(client_summary):
 )
 def test_incomplete_or_wrong_workload_is_rejected(client_summary, key, value):
     with pytest.raises(ValueError):
-        benchmark_row({**client_summary, key: value}, concurrency=8, cache_percent=70)
+        benchmark_row(
+            {**client_summary, key: value}, concurrency=8, cache_percent=70, tp=8
+        )
+
+
+@pytest.mark.parametrize("tp", [0, 3, 16])
+def test_unvalidated_parallelism_is_rejected(client_summary, tp):
+    with pytest.raises(ValueError, match="TP4 and TP8"):
+        benchmark_row(client_summary, concurrency=8, cache_percent=70, tp=tp)

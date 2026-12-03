@@ -1,5 +1,5 @@
 name: MiniMax TokenSpeed AMD bring-up
-run-name: MiniMax 3.1 | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | ${{ inputs.phase == 'benchmark' && format('TP8 8K-1K C{0} {1}', inputs.benchmark_concurrencies, inputs.execution_mode) || fromJSON('{"inventory":"GPU check","prepare":"Setup","kernels":"Kernel tests","conversion":"Weight conversion","stack":"Stack check","experts":"Expert tests","runtime":"Runtime build","smoke":"Chat check","accuracy":"Accuracy","profile":"Profile","profiler_probe":"Profiler probe"}')[inputs.phase || 'inventory'] }}
+run-name: MiniMax 3.1 | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | ${{ inputs.phase == 'benchmark' && format('TP{0} 8K-1K C{1} {2}', inputs.tp, inputs.benchmark_concurrencies, inputs.execution_mode) || fromJSON('{"inventory":"GPU check","prepare":"Setup","kernels":"Kernel tests","conversion":"Weight conversion","stack":"Stack check","experts":"Expert tests","runtime":"Runtime build","smoke":"Chat check","accuracy":"Accuracy","profile":"Profile","profiler_probe":"Profiler probe"}')[inputs.phase || 'inventory'] }}
 
 on:
   workflow_dispatch:
@@ -37,6 +37,12 @@ on:
         default: eager
         type: choice
         options: [eager, decode_graph, full_graph]
+      tp:
+        description: Tensor parallel GPUs (TP4 for the SA comparison)
+        required: true
+        default: '4'
+        type: choice
+        options: ['4', '8']
       benchmark_concurrencies:
         description: Comma-separated sweep points (subset of 1,8,16,32,64)
         required: true
@@ -66,6 +72,7 @@ jobs:
       MINIMAX_RUNNER_LABEL: ${{ inputs.runner_label || 'mi350x' }}
       MINIMAX_MODEL_PATH: ${{ inputs.model_path }}
       MINIMAX_EXECUTION_MODE: ${{ inputs.execution_mode }}
+      MINIMAX_TP: ${{ inputs.tp }}
       MINIMAX_BENCHMARK_CONCURRENCIES: ${{ inputs.benchmark_concurrencies }}
     steps:
       - uses: actions/checkout@v4

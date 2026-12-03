@@ -121,6 +121,7 @@ def run_smoke(
     validation: str,
     execution_mode: str,
     benchmark_concurrencies: tuple[int, ...],
+    tp: int,
 ) -> None:
     mounted_model = os.environ.get("MINIMAX_MODEL_PATH")
     snapshot = (
@@ -139,7 +140,7 @@ def run_smoke(
         "--served-model-name",
         "minimax-m3.1-flash",
         "--tensor-parallel-size",
-        "8",
+        str(tp),
         "--dtype",
         "bfloat16",
         "--kv-cache-dtype",
@@ -291,12 +292,17 @@ def run_smoke(
                     hardware=os.environ["MINIMAX_HARDWARE"],
                     concurrencies=benchmark_concurrencies,
                     execution_mode=execution_mode,
+                    tp=tp,
                 )
             if validation == "profile":
                 from test.ci_system.minimax_amd_profile import profile_server
 
                 profile_server(
-                    base, output, snapshot, hardware=os.environ["MINIMAX_HARDWARE"]
+                    base,
+                    output,
+                    snapshot,
+                    hardware=os.environ["MINIMAX_HARDWARE"],
+                    tp=tp,
                 )
             if validation == "accuracy":
                 evaluation = [
@@ -307,7 +313,7 @@ def run_smoke(
                     "--model",
                     "minimax-m3.1-flash",
                     "--config",
-                    f"minimax-{os.environ['MINIMAX_HARDWARE'].lower()}-target-bf16kv-{execution_mode}",
+                    f"minimax-{os.environ['MINIMAX_HARDWARE'].lower()}-tp{tp}-target-bf16kv-{execution_mode}",
                     "--num-prompts",
                     "32",
                     "--concurrency",
@@ -319,7 +325,7 @@ def run_smoke(
                     "--min-accuracy",
                     "0.875",
                     "--num-gpus",
-                    "8",
+                    str(tp),
                     "--timeout-s",
                     "600",
                     "--output",
@@ -358,6 +364,9 @@ def main() -> None:
     parser.add_argument("--cache-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
+        "--tensor-parallel-size", type=int, choices=(4, 8), required=True
+    )
+    parser.add_argument(
         "--execution-mode",
         choices=("eager", "decode_graph", "full_graph"),
         required=True,
@@ -379,6 +388,7 @@ def main() -> None:
         validation=args.validation,
         execution_mode=args.execution_mode,
         benchmark_concurrencies=args.benchmark_concurrencies,
+        tp=args.tensor_parallel_size,
     )
 
 

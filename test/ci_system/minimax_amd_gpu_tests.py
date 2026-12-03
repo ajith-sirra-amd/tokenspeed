@@ -276,6 +276,8 @@ def main() -> None:
                     args.phase,
                     "--execution-mode",
                     os.environ["MINIMAX_EXECUTION_MODE"],
+                    "--tensor-parallel-size",
+                    os.environ["MINIMAX_TP"],
                     "--benchmark-concurrencies",
                     os.environ["MINIMAX_BENCHMARK_CONCURRENCIES"],
                     "--cache-dir",
