@@ -87,7 +87,10 @@ The `MiniMax TokenSpeed AMD bring-up` workflow has explicit phases:
   BF16 KV, eager execution and no speculation. The larger cache can hold
   C64 even without sharing. The requested 70% prefix is a workload property;
   actual block-aligned reuse is measured from engine admission counters on
-  port 8081, separately for each point, excluding warm-up. Artifacts include
+  port 8081, separately for each point, excluding warm-up. Hit counters appear
+  only after that cache tier serves tokens, so absent hit series count as zero;
+  the prompt counter must be present to verify that reporting is active.
+  Artifacts include
   exact client/server commands, request data, metrics snapshots and incremental
   `benchmark-summary.json` / `.csv`. Input throughput includes cached tokens.
   Run names use `MiniMax 3.1 | MI355X | TP8 8K-1K C1-64` (or MI350X).

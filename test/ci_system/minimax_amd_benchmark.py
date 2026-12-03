@@ -39,7 +39,7 @@ DURATION_SECONDS = 300
 
 
 def cache_counters(metrics: str) -> dict[str, float]:
-    """Sum the engine admission counters across their label sets."""
+    """Sum admission counters; hit series appear only after a positive hit."""
     counters = {}
     for name in ("prompt", "device_hit", "host_hit", "peer_hit"):
         pattern = re.compile(
@@ -47,7 +47,11 @@ def cache_counters(metrics: str) -> dict[str, float]:
             re.MULTILINE,
         )
         values = [float(match[1]) for match in pattern.finditer(metrics)]
-        if not values or any(not math.isfinite(v) or v < 0 for v in values):
+        # The engine records prompts on every admission, but creates each
+        # hit series only when that cache tier first serves positive tokens.
+        if (name == "prompt" and not values) or any(
+            not math.isfinite(v) or v < 0 for v in values
+        ):
             raise ValueError(f"Missing or invalid prefix {name} counter")
         counters[name] = sum(values)
     return counters

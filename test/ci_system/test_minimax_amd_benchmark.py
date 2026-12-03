@@ -47,6 +47,25 @@ def test_missing_cache_reporting_is_not_reported_as_zero_hits():
         cache_counters("# no engine counters\n")
 
 
+def test_hit_series_can_first_appear_after_cold_cache_admission():
+    before = cache_counters('tokenspeed:prefix_prompt_tokens_total{rank="0"} 100')
+    assert before == {"prompt": 100, "device_hit": 0, "host_hit": 0, "peer_hit": 0}
+    after = cache_counters(
+        'tokenspeed:prefix_prompt_tokens_total{rank="0"} 1100\n'
+        'tokenspeed:prefix_device_hit_tokens_total{rank="0"} 700\n'
+    )
+    assert cache_hit_percent(before, after) == 70
+
+
+@pytest.mark.parametrize("value", ["NaN", "+Inf", "-1"])
+def test_present_but_invalid_hit_series_is_rejected(value):
+    with pytest.raises(ValueError, match="invalid prefix host_hit"):
+        cache_counters(
+            'tokenspeed:prefix_prompt_tokens_total{rank="0"} 100\n'
+            f'tokenspeed:prefix_host_hit_tokens_total{{rank="0"}} {value}\n'
+        )
+
+
 @pytest.mark.parametrize("prompt,hit", [(0, 0), (100, 101), (-1, 0)])
 def test_invalid_cache_deltas_rejected(prompt, hit):
     before = {"prompt": 0, "device_hit": 0, "host_hit": 0, "peer_hit": 0}
