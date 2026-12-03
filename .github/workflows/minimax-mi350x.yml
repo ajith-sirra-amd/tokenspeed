@@ -168,8 +168,10 @@ jobs:
             groups+=(--group-add "$(stat -c %g "$device")")
           done
           docker run --rm --name "$container" --user "$(id -u):$(id -g)" \
+            --cap-add SYS_PTRACE --security-opt seccomp=unconfined \
             "${groups[@]}" --device /dev/kfd --device /dev/dri --shm-size 1g \
             --mount "type=bind,src=$GITHUB_WORKSPACE/test/ci_system/minimax_amd_profiler_probe.py,dst=/probe.py,readonly" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/test/ci_system/minimax_amd_attach_probe.py,dst=/attach_probe.py,readonly" \
             --mount "type=bind,src=$GITHUB_WORKSPACE/test/ci_system/minimax_amd_profiler_workload.py,dst=/minimax_amd_profiler_workload.py,readonly" \
             --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/runtime-src,readonly" \
             --mount "type=bind,src=$environment_dir,dst=/runner-env" \
@@ -180,12 +182,7 @@ jobs:
             --env AITER_JIT_DIR=/runner-env/aiter-jit --env AITER_ROOT_DIR=/runner-env/aiter-cpp \
             --entrypoint bash "$runtime_image" -ec '
               source /runner-env/kernel/bin/activate
-              command -v rocprofv3 || true
-              for workload in torch triton; do
-                for initialize_on_main in 0 1; do
-                  python /probe.py --output /results --all-threads 1 --registration ts --profile-thread worker --initialize-on-main "$initialize_on_main" --with-stack 0 --runtime-import tokenspeed.runtime.engine.rust_host --workload "$workload"
-                done
-              done
+              python /attach_probe.py --output /results
             '
       - name: Save profiler probe evidence
         if: always()

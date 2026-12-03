@@ -366,3 +366,9 @@ unescaped JSON inside a `tokenspeed.forward.v1` annotation, it validates the
 embedded metadata and writes a repaired copy under `traces/repaired/`.
 Reports list repair counts. Unrelated corruption and captures without actual
 GPU kernels still fail validation.
+
+The current `profiler_probe` job checks ROCprofiler's five-second attach mode
+against its own small Torch/Triton workload. It requires nonempty kernel CSV
+output before that collector can be used for a full model profile. This debug
+container permits ptrace within its own PID namespace; it does not attach to
+other jobs. The earlier Torch probe remains available as a diagnostic script.
