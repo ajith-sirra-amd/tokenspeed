@@ -371,10 +371,13 @@ embedded metadata and writes a repaired copy under `traces/repaired/`.
 Reports list repair counts. Unrelated corruption and captures without actual
 GPU kernels still fail validation.
 
-The current `profiler_probe` job tests a native C++ thread that attaches and
+The native-thread probe tests a C++ thread that attaches and
 releases Python separately for start, GPU work, and stop callbacks, matching
-the Rust host's interpreter lifecycle. It checks ordinary and all-thread
-profiling, with and without main-thread initialization.
+the Rust host's interpreter lifecycle. Ordinary and all-thread captures,
+with and without main-thread initialization, recorded kernels. The current
+matrix checks another startup difference: importing the native host before
+Torch, as serving does, with and without main-thread initialization. It enables
+Kineto diagnostics using `KINETO_LOG_LEVEL=0`, in fresh processes.
 
 `minimax_amd_attach_probe.py` separately checks ROCprofiler attachment to its
 own tiny Torch/Triton child. The child starts with `ROCP_TOOL_ATTACH=1` before

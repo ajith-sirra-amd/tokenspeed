@@ -25,12 +25,11 @@ import ctypes
 import importlib
 import json
 import os
+import sys
 import threading
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-
-import torch
 
 
 def main():
@@ -38,6 +37,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--all-threads", type=int, choices=(0, 1), required=True)
     parser.add_argument("--registration", choices=("ts", "enabled"), required=True)
+    parser.add_argument("--bootstrap", choices=("python", "host"), required=True)
     parser.add_argument(
         "--profile-thread", choices=("main", "worker", "native"), required=True
     )
@@ -57,6 +57,14 @@ def main():
     )
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
+    if args.bootstrap == "host":
+        # The serving rank imports its native host before Torch, and installs
+        # the host's scheduler extension before any runtime module imports it.
+        from tokenspeed_engine._host import scheduler
+
+        sys.modules["tokenspeed_scheduler.tokenspeed_scheduler_ext"] = scheduler
+    import torch
+
     if args.runtime_import != "none":
         importlib.import_module(args.runtime_import)
     if torch.cuda.device_count() != 8:
@@ -70,6 +78,7 @@ def main():
         "hip": torch.version.hip,
         "all_threads": bool(args.all_threads),
         "registration": args.registration,
+        "bootstrap": args.bootstrap,
         "profile_thread": args.profile_thread,
         "initialize_on_main": bool(args.initialize_on_main),
         "with_stack": bool(args.with_stack),
@@ -174,7 +183,9 @@ def main():
         else:
             profiler = capture(lambda: pool.submit(forward).result())
     prefix = (
-        f"{args.registration}-allthreads{args.all_threads}-{args.profile_thread}"
+        f"{args.registration}-{args.bootstrap}"
+        f"-roctracer{os.environ.get('KINETO_USE_ROCTRACER', 'auto')}"
+        f"-allthreads{args.all_threads}-{args.profile_thread}"
         f"-init{args.initialize_on_main}-stack{args.with_stack}"
         f"-{args.runtime_import}"
         f"-{args.workload}"
