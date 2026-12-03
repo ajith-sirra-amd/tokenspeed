@@ -74,6 +74,13 @@ def main() -> None:
             "site_packages": site.getsitepackages(),
             "torch": torch.__version__,
             "hip": torch.version.hip,
+            "hip_libraries": sorted(
+                {
+                    line.split()[-1]
+                    for line in Path("/proc/self/maps").read_text().splitlines()
+                    if "libamdhip64" in line or "libhsa-runtime64" in line
+                }
+            ),
             "packages": {
                 dist.metadata["Name"]: dist.version
                 for dist in importlib.metadata.distributions()

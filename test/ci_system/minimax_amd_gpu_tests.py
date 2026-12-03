@@ -154,6 +154,7 @@ def main() -> None:
         suites = [
             ("aiter-experts", ["amd/gfx950/ops/moe/test_aiter_minimax_mxfp8.py"]),
             SUITES[6],
+            ("expert-conversion", ["ops/test_nvfp4_to_mxfp8.py"]),
         ]
     lanes = [suites[i :: len(eligible)] for i in range(len(eligible))]
     with ThreadPoolExecutor(max_workers=len(eligible)) as pool:

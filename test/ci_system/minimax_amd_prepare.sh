@@ -141,6 +141,8 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
         TMS_PLATFORM=hip timeout 1200 python -m pip install \
             --no-binary torch_memory_saver "torch_memory_saver==0.0.10"
         python -c "from torch_memory_saver.utils import get_binary_path_from_package; print(get_binary_path_from_package(\"torch_memory_saver_hook_mode_preload\"))"
+        saver_binary=$(python -c "from torch_memory_saver.utils import get_binary_path_from_package; print(get_binary_path_from_package(\"torch_memory_saver_hook_mode_preload\"))")
+        ldd "$saver_binary" > /results/memory-saver-libraries.txt
         python -m pip freeze > /results/kernel-packages.txt
         exit 0
     fi

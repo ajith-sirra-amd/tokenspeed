@@ -168,11 +168,30 @@ def test_output_offset_above_int32(device):
     assert torch.all(scales[:, -1] == 119)
 
 
-def _check_release_resume():
+def _check_release_resume(warmup):
     import gc
+    from pathlib import Path
 
     from torch_memory_saver import TorchMemorySaver
 
+    torch.cuda.init()
+    print(
+        "Loaded HIP libraries:",
+        sorted(
+            {
+                line.split()[-1]
+                for line in Path("/proc/self/maps").read_text().splitlines()
+                if "libamdhip64" in line or "libhsa-runtime64" in line
+            }
+        ),
+        flush=True,
+    )
+    if warmup:
+        temporary = _inputs(3, 18, 64, 2, "cuda")
+        nvfp4_to_mxfp8(*temporary, solution="triton")
+        torch.cuda.synchronize()
+        del temporary
+        torch.cuda.empty_cache()
     saver = TorchMemorySaver()
     with saver.region(tag="weights", enable_cpu_backup=True):
         inputs = _inputs(3, 18, 64, 2, "cuda")
@@ -205,7 +224,8 @@ def _check_release_resume():
         del actual, actual_scales
 
 
-def test_release_resume():
+@pytest.mark.parametrize("warmup", [False, True])
+def test_release_resume(warmup):
     import subprocess
     import sys
     from pathlib import Path
@@ -215,7 +235,7 @@ def test_release_resume():
     source = (
         "import sys, runpy; "
         f"sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r}); "
-        f"runpy.run_path({__file__!r})['_check_release_resume']()"
+        f"runpy.run_path({__file__!r})['_check_release_resume']({warmup!r})"
     )
     with torch_memory_saver.configure_subprocess():
         subprocess.run([sys.executable, "-c", source], check=True, timeout=180)

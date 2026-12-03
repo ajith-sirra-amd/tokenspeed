@@ -72,6 +72,9 @@ The runner logs a heartbeat every 120 seconds during download and validation.
 Dependency setup and GPU validation appear as separate workflow steps. Package
 installation has a 20-minute limit; each GPU suite has a 30-minute limit.
 Validation heartbeats include individual suite progress and GPU utilization.
+Expert phases also validate conversion in the selected image. Conversion
+release/resume tests cover both first use and warmed kernels and record loaded
+HIP library paths to diagnose preload/toolchain mismatches.
 The bring-up environment builds `torch_memory_saver==0.0.10` from source with
 `TMS_PLATFORM=hip`: the PyPI wheels target CUDA, and the previous 0.0.9.post1
 Python loader does not resolve ROCm libraries. This dependency change remains
