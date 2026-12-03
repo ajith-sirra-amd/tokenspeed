@@ -123,6 +123,11 @@ def model_inventory(cache: Path) -> list[dict]:
     return [checkpoint_inventory(p) for p in sorted(snapshots)]
 
 
+def cache_entry_names(cache: Path) -> list[str]:
+    """List mount entries without following unrelated restricted symlinks."""
+    return sorted(p.name for p in cache.iterdir()) if cache.is_dir() else []
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache-dir", type=Path, required=True)
@@ -137,11 +142,7 @@ def main() -> None:
         "cache_dir": str(cache),
         "cache_exists": cache.is_dir(),
         "cache_writable": os.access(cache, os.W_OK) if cache.is_dir() else False,
-        "cache_directories": (
-            sorted(p.name for p in cache.iterdir() if p.is_dir())
-            if cache.is_dir()
-            else []
-        ),
+        "cache_entries": cache_entry_names(cache),
         "models": model_inventory(cache),
         "containers": container_process_inventory(),
         "checks": [

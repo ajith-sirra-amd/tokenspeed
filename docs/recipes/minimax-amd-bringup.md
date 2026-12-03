@@ -80,8 +80,9 @@ The `MiniMax TokenSpeed AMD bring-up` workflow has explicit phases:
 Select `runner_label=mi350x` for `tokenspeed-mi350x-01` with host model
 cache `/data/ajith/models`, or `runner_label=mi355x` for
 `tokenspeed-mi355x-01` with host mount `/share_nfs/models`. The optional
-`model_cache` input selects a cache subdirectory when needed. Inventory records
-its immediate directories and discovered MiniMax checkpoints. Each GPU type has
+`model_cache` input selects a cache subdirectory when needed. Inventory lists
+immediate entry names without following unrelated restricted symlinks, and
+records discovered MiniMax checkpoints. Each GPU type has
 its own concurrency group and artifact names, so the two machines can validate
 in parallel. Server settings and the selected image are shared.
 
