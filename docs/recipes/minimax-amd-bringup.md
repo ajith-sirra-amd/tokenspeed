@@ -225,8 +225,10 @@ weights to BF16, matching the attention-prologue precision contract.
 Run `47065349250` passed 60 expert, model and projection checks, including the
 TP8 indexer comparisons. The full server loaded its weights but then rejected
 the launcher's obsolete `triton_attn` name. The launcher now uses `triton` for
-the dense sub-backend, with registry validation during CPU setup and before
-server launch. Sparse layers continue through MSA. Generation is still pending.
+the dense sub-backend, with registry validation at GPU-phase entry and before
+server launch. This check needs a visible GPU because TokenSpeed's registry
+detects the platform when imported; the CPU-only setup phase cannot import it.
+Sparse layers continue through MSA. Generation is still pending.
 Triton compilation caches now persist with the image-specific environment,
 including separate GPU-test lanes, to avoid recompiling unchanged kernels on
 every retry.

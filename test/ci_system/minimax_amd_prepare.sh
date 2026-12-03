@@ -180,7 +180,6 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
         python -m pytest -q test/ci_system/test_minimax_amd_gpu_admission.py
         if [[ "$BRINGUP_PHASE" == runtime || "$BRINGUP_PHASE" == smoke || "$BRINGUP_PHASE" == accuracy ]]; then
             timeout 3000 bash test/ci_system/minimax_amd_install_runtime.sh
-            python -c "from test.ci_system.minimax_amd_smoke import attention_backend; print(attention_backend())"
         fi
         if [[ "$BRINGUP_PHASE" == accuracy ]]; then
             timeout 300 python -m pip install pyarrow

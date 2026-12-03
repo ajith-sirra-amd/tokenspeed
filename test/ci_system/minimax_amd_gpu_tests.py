@@ -203,6 +203,10 @@ def main() -> None:
         timeout_seconds=args.idle_wait_seconds,
         required_devices=8 if args.phase in ("smoke", "accuracy") else 1,
     )
+    if args.phase in ("smoke", "accuracy"):
+        from test.ci_system.minimax_amd_smoke import attention_backend
+
+        print(f"Validated attention backend: {attention_backend()}", flush=True)
     suites = (
         [("expert-conversion", ["ops/test_nvfp4_to_mxfp8.py"])]
         if args.phase == "conversion"
