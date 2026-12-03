@@ -18,7 +18,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Read-only MI350X inventory; no model imports, downloads or GPU allocations."""
+"""Read-only AMD inventory; no model imports, downloads or GPU allocations."""
 
 from __future__ import annotations
 
@@ -131,12 +131,17 @@ def main() -> None:
     cache = args.cache_dir
     report = {
         "purpose": "Inventory only; this does not validate MiniMax inference.",
-        "expected_hardware": "MI350X (user confirmed; not an MI355X baseline)",
+        "expected_hardware": os.environ["MINIMAX_HARDWARE"],
         "runner_name": os.environ.get("RUNNER_NAME"),
         "source_commit": command_output(["git", "rev-parse", "HEAD"]),
         "cache_dir": str(cache),
         "cache_exists": cache.is_dir(),
         "cache_writable": os.access(cache, os.W_OK) if cache.is_dir() else False,
+        "cache_directories": (
+            sorted(p.name for p in cache.iterdir() if p.is_dir())
+            if cache.is_dir()
+            else []
+        ),
         "models": model_inventory(cache),
         "containers": container_process_inventory(),
         "checks": [

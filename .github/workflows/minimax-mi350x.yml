@@ -1,9 +1,20 @@
-name: MiniMax TokenSpeed MI350X bring-up
-run-name: MiniMax-M3.1-Flash / TokenSpeed / MI350X | ${{ inputs.phase || 'inventory' }}
+name: MiniMax TokenSpeed AMD bring-up
+run-name: MiniMax-M3.1-Flash / TokenSpeed / ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | ${{ inputs.phase || 'inventory' }}
 
 on:
   workflow_dispatch:
     inputs:
+      runner_label:
+        description: GPU runner
+        required: true
+        default: mi350x
+        type: choice
+        options: [mi350x, mi355x]
+      model_cache:
+        description: HF cache directory on host (empty uses this runner's model mount)
+        required: false
+        default: ''
+        type: string
       phase:
         description: Bring-up phase
         required: true
@@ -20,16 +31,22 @@ permissions:
   contents: read
 
 concurrency:
-  group: minimax-mi350x-bringup
+  group: minimax-${{ inputs.runner_label || 'mi350x' }}-bringup
   cancel-in-progress: false
 
 jobs:
   inventory:
-    name: MiniMax MI350X / ${{ inputs.phase || 'inventory' }}
-    runs-on: [self-hosted, linux, x64, mi350x]
+    name: MiniMax ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} / ${{ inputs.phase || 'inventory' }}
+    runs-on:
+      - self-hosted
+      - linux
+      - x64
+      - ${{ inputs.runner_label || 'mi350x' }}
     timeout-minutes: 90
     env:
-      HF_HUB_CACHE: /data/ajith/models
+      HF_HUB_CACHE: ${{ inputs.model_cache || (inputs.runner_label == 'mi355x' && '/share_nfs/models' || '/data/ajith/models') }}
+      MINIMAX_HARDWARE: ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }}
+      MINIMAX_RUNNER_LABEL: ${{ inputs.runner_label || 'mi350x' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,13 +56,13 @@ jobs:
           set -euo pipefail
           python3 test/ci_system/minimax_amd_preflight.py \
             --cache-dir "$HF_HUB_CACHE" \
-            --output "$RUNNER_TEMP/minimax-mi350x-inventory.json"
+            --output "$RUNNER_TEMP/minimax-$MINIMAX_RUNNER_LABEL-inventory.json"
       - name: Save inventory
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: minimax-mi350x-inventory-${{ github.run_id }}
-          path: ${{ runner.temp }}/minimax-mi350x-inventory.json
+          name: minimax-${{ inputs.runner_label || 'mi350x' }}-inventory-${{ github.run_id }}
+          path: ${{ runner.temp }}/minimax-${{ inputs.runner_label || 'mi350x' }}-inventory.json
           if-no-files-found: error
       - name: Prepare Python dependencies and image stack
         if: inputs.phase != '' && inputs.phase != 'inventory'
@@ -67,7 +84,7 @@ jobs:
         if: always() && inputs.phase != '' && inputs.phase != 'inventory'
         uses: actions/upload-artifact@v4
         with:
-          name: minimax-mi350x-${{ inputs.phase }}-${{ github.run_id }}
+          name: minimax-${{ inputs.runner_label || 'mi350x' }}-${{ inputs.phase }}-${{ github.run_id }}
           path: ${{ runner.temp }}/minimax-${{ github.run_id }}
           if-no-files-found: error
           retention-days: 14

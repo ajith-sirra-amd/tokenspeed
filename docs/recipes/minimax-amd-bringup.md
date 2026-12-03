@@ -1,24 +1,27 @@
 # MiniMax M3.1 on AMD: bring-up status
 
-This branch prepares MiniMax-M3.1-Flash for TokenSpeed on AMD gfx950. Full
-model inference has **not** been validated by this work yet.
+This branch prepares MiniMax-M3.1-Flash for TokenSpeed on AMD gfx950. MI350X
+has passed three short chat correctness checks; broader accuracy and throughput
+validation remain pending. MI355X validation is separate.
 
 ## Development machine and model cache
 
-- Runner: `tokenspeed-mi350x-01`, custom label `mi350x`.
-- Hardware: **MI350X**, as confirmed by the machine owner. Measurements from
-  this machine must be reported as MI350X; MI355X needs separate measurement.
+- MI350X runner: `tokenspeed-mi350x-01`, custom label `mi350x`, model cache
+  `/data/ajith/models`.
+- MI355X runner: `tokenspeed-mi355x-01`, custom label `mi355x`, model mount
+  `/share_nfs/models`. Locate or download the pinned checkpoint before serving.
+- Report measurements with the actual GPU type; the two machines have separate
+  workflow concurrency groups.
 - Branch: `minimax-mi350x`.
-- Download/cache directory: **`/data/ajith/models`** on the runner host.
 - Initial checkpoint target: `MiniMaxAI/MiniMax-M3.1-Flash`, with MXFP8 dense
   projections and serialized NVFP4 routed experts.
 - Checkpoint revision inspected on December 3, 2026:
   `ce7f4df87d2e05262f5775f373dac4772f134041` (public, ungated).
 
-Set `HF_HUB_CACHE=/data/ajith/models` for downloads and serving. When using
-Docker, bind this directory at the same container path and pass the variable
-into the container. Do not silently use `/share_nfs/models` or append another
-`hub` directory. Pin the checkpoint revision when preparing a download.
+Set `HF_HUB_CACHE` to the selected runner's cache directory for downloads and
+serving. When using Docker, bind this directory at the same container path and
+pass the variable into the container. Pin the checkpoint revision when
+preparing a download. The following example uses the MI350X cache.
 
 After verifying sufficient space on the runner, the download command is:
 
@@ -32,7 +35,7 @@ hf download MiniMaxAI/MiniMax-M3.1-Flash \
 This is the preparation command, not evidence that weights have been
 downloaded. The returned snapshot path is the model path for serving.
 
-The `MiniMax TokenSpeed MI350X bring-up` workflow has explicit phases:
+The `MiniMax TokenSpeed AMD bring-up` workflow has explicit phases:
 
 - `inventory`: inspect host and cached-model metadata without allocating GPUs.
 - `prepare`: download the pinned checkpoint in a CPU-only container while GPU
@@ -73,6 +76,14 @@ The `MiniMax TokenSpeed MI350X bring-up` workflow has explicit phases:
   baseline. Dataset setup happens before GPU admission, using a writable
   evaluation cache separate from the read-only model mount. The client command,
   log and per-question answer checks are retained, with a 30-minute client limit.
+
+Select `runner_label=mi350x` for `tokenspeed-mi350x-01` with host model
+cache `/data/ajith/models`, or `runner_label=mi355x` for
+`tokenspeed-mi355x-01` with host mount `/share_nfs/models`. The optional
+`model_cache` input selects a cache subdirectory when needed. Inventory records
+its immediate directories and discovered MiniMax checkpoints. Each GPU type has
+its own concurrency group and artifact names, so the two machines can validate
+in parallel. Server settings and the selected image are shared.
 
 Dispatch `prepare` on branch `minimax-mi350x`. The image input selects the
 container stack. If the reference is absent locally, setup pulls that exact
