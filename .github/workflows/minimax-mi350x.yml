@@ -170,6 +170,7 @@ jobs:
           docker run --rm --name "$container" --user "$(id -u):$(id -g)" \
             "${groups[@]}" --device /dev/kfd --device /dev/dri --shm-size 1g \
             --mount "type=bind,src=$GITHUB_WORKSPACE/test/ci_system/minimax_amd_profiler_probe.py,dst=/probe.py,readonly" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/test/ci_system/minimax_amd_profiler_workload.py,dst=/minimax_amd_profiler_workload.py,readonly" \
             --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/runtime-src,readonly" \
             --mount "type=bind,src=$environment_dir,dst=/runner-env" \
             --mount "type=bind,src=$result_dir,dst=/results" \
@@ -179,9 +180,10 @@ jobs:
             --env AITER_JIT_DIR=/runner-env/aiter-jit --env AITER_ROOT_DIR=/runner-env/aiter-cpp \
             --entrypoint bash "$runtime_image" -ec '
               source /runner-env/kernel/bin/activate
-              for runtime_import in none tokenspeed_kernel._triton tokenspeed.runtime.engine.profiler tokenspeed.runtime.engine.rust_host; do
-                for profile_thread in main worker; do
-                  python /probe.py --output /results --all-threads 1 --registration ts --profile-thread "$profile_thread" --initialize-on-main 0 --with-stack 0 --runtime-import "$runtime_import"
+              command -v rocprofv3 || true
+              for workload in torch triton; do
+                for initialize_on_main in 0 1; do
+                  python /probe.py --output /results --all-threads 1 --registration ts --profile-thread worker --initialize-on-main "$initialize_on_main" --with-stack 0 --runtime-import tokenspeed.runtime.engine.rust_host --workload "$workload"
                 done
               done
             '

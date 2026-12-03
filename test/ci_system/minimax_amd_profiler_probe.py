@@ -40,6 +40,7 @@ def main():
     parser.add_argument("--profile-thread", choices=("main", "worker"), required=True)
     parser.add_argument("--initialize-on-main", type=int, choices=(0, 1), required=True)
     parser.add_argument("--with-stack", type=int, choices=(0, 1), required=True)
+    parser.add_argument("--workload", choices=("torch", "triton"), required=True)
     parser.add_argument(
         "--runtime-import",
         choices=(
@@ -79,17 +80,23 @@ def main():
                 "KINETO_USE_ROCTRACER",
             )
         },
-        "supported_activities": sorted(
-            str(x) for x in torch.profiler.supported_activities()
-        ),
+        "workload": args.workload,
     }
     a = torch.randn(512, 512, device="cuda")
     b = torch.randn_like(a)
+    if args.workload == "triton":
+        from minimax_amd_profiler_workload import add
+
+        torch.testing.assert_close(add(a, b), a + b)
+        extra_work = lambda: add(a, b)
+    else:
+        extra_work = lambda: None
 
     def forward():
         with torch.profiler.record_function('tokenspeed.forward.v1:{"mode":"DECODE"}'):
             for _ in range(20):
                 torch.mm(a, b)
+                extra_work()
         torch.cuda.synchronize()
 
     options = {}
@@ -127,6 +134,7 @@ def main():
         f"{args.registration}-allthreads{args.all_threads}-{args.profile_thread}"
         f"-init{args.initialize_on_main}-stack{args.with_stack}"
         f"-{args.runtime_import}"
+        f"-{args.workload}"
     )
     # The event API gives independent evidence when the Chrome exporter emits
     # invalid JSON for annotations containing quotes. Preserve the raw trace.
@@ -148,9 +156,15 @@ def main():
             line.split()[-1]
             for line in Path("/proc/self/maps").read_text().splitlines()
             if any(
-                name in line for name in ("rocprofiler", "roctracer", "libhsa-runtime")
+                name in line
+                for name in ("rocprofiler", "roctracer", "libhsa-runtime", "libamdhip")
             )
         }
+    )
+    # Query only after capture: discovery itself must not initialize the
+    # collector differently from the real server.
+    report["supported_activities"] = sorted(
+        str(x) for x in torch.profiler.supported_activities()
     )
     (args.output / f"{prefix}.json").write_text(json.dumps(report, indent=2))
     print(json.dumps(report), flush=True)

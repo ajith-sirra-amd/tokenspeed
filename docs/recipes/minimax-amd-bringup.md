@@ -354,9 +354,12 @@ GPU counts. Probe success means the experiments completed, not that every
 variant captured GPU events. It records profiler library paths,
 and supported activities so a broken collector is diagnosed before another
 full model profile. It refuses any GPU with 2 GiB already allocated.
-The current probe matrix reuses the prepared TokenSpeed Python environment
-and adds its Triton, profiler, and engine imports incrementally, comparing
-main-thread and worker-thread capture with shape recording enabled.
+The probe reuses the prepared TokenSpeed Python environment. After verifying
+imports separately, the current matrix runs Torch GEMMs with and without a
+TokenSpeed Triton launch, comparing main-thread profiler initialization before
+worker capture. Shape recording is enabled, and supported-activity discovery
+runs after capture so it cannot change initialization. The tiny Triton add is
+checked numerically before capture. The report includes loaded HIP libraries.
 
 The profile summarizer preserves original traces. If this ROCm image exports
 unescaped JSON inside a `tokenspeed.forward.v1` annotation, it validates the
