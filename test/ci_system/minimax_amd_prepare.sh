@@ -144,6 +144,7 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
     -e BRINGUP_PHASE="$phase" -e BRINGUP_STAGE="$stage" -e GITHUB_SHA \
     -e AITER_JIT_DIR=/runner-env/aiter-jit \
     -e AITER_ROOT_DIR=/runner-env/aiter-cpp \
+    -e FLYDSL_RUNTIME_CACHE_DIR=/runner-env/flydsl-cache \
     -e TORCH_EXTENSIONS_DIR=/runner-env/torch-extensions \
     -e PYTHONPATH=/workspace/tokenspeed-kernel/python:/workspace/tokenspeed-kernel-amd/python \
     --entrypoint bash "$image_id" -ec '

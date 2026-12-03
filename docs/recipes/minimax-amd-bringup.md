@@ -71,8 +71,10 @@ resumed from cached blobs by the next `prepare` dispatch. GPU validation
 success does not imply the download is complete; serving requires the
 verified `checkpoint.json` report. To stop the download explicitly on the
 runner, use `docker stop ts-minimax-download-ce7f4df87d2e`.
-AITER and Torch extension builds use writable directories in the same
+AITER, FlyDSL and Torch extension builds use writable directories in the same
 image-specific environment cache; they do not require a writable image home.
+`FLYDSL_RUNTIME_CACHE_DIR` explicitly overrides AITER's bundled cache, which is
+read-only to the runner UID and cannot store kernels for new expert shapes.
 Runtime installation uses a writable source archive named for the commit,
 caches native builds in the image-specific environment, and constrains Torch,
 AITER and FlyDSL to the image's installed versions. A CLI/import pass does not
