@@ -92,6 +92,8 @@ Artifacts include package versions, GPU inventory, individual test logs and
 JUnit reports. Checkpoint verification checks configuration and indexed shard
 presence and size; it does not hash weight contents. These checks are building
 block validation, not full-model inference or throughput results.
+Inventory includes GPU process IDs and container process names to identify
+existing allocations. It omits process arguments and container environments.
 
 ## Integration boundary
 

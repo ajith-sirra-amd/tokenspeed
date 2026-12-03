@@ -162,18 +162,25 @@ def _plan(hidden, intermediate, experts):
 
 
 @pytest.mark.parametrize(
-    "hidden,intermediate,tokens",
-    [(1024, 256, 1), (1024, 256, 33), (6144, 768, 17), (6144, 384, 65)],
+    "experts,hidden,intermediate,tokens",
+    [
+        (4, 1024, 256, 1),
+        (4, 1024, 256, 33),
+        (128, 6144, 768, 17),
+        (128, 6144, 384, 65),
+    ],
 )
 @pytest.mark.parametrize("input_scale", [0.1, 3.0])
-def test_experts_match_mxfp8_reference(hidden, intermediate, tokens, input_scale):
+def test_experts_match_mxfp8_reference(
+    experts, hidden, intermediate, tokens, input_scale
+):
     torch.manual_seed(7219)
-    bank = ExpertBank(4, hidden, intermediate)
+    bank = ExpertBank(experts, hidden, intermediate)
     canonical = _canonical_weights(bank)
-    plan = _plan(hidden, intermediate, 4)
+    plan = _plan(hidden, intermediate, experts)
     moe_process_weights(plan, bank)
     x = torch.randn(tokens, hidden, device="cuda", dtype=torch.bfloat16) * input_scale
-    ids = torch.rand(tokens, 4, device="cuda").argsort(dim=-1).int()
+    ids = torch.rand(tokens, experts, device="cuda").topk(4, dim=-1).indices.int()
     routes = torch.rand(tokens, 4, device="cuda")
     routes /= routes.sum(dim=-1, keepdim=True)
     expected = _reference(x, canonical, routes, ids)

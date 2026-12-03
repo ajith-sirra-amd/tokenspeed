@@ -80,6 +80,32 @@ def checkpoint_inventory(snapshot: Path) -> dict:
     return result
 
 
+def container_process_inventory() -> list[dict]:
+    containers = command_output(["docker", "ps", "--quiet", "--no-trunc"])
+    if containers.get("returncode") != 0:
+        return [containers]
+    return [
+        {
+            "container": container,
+            "identity": command_output(
+                [
+                    "docker",
+                    "inspect",
+                    "--format",
+                    "{{.Name}} {{.Config.Image}} {{.State.Pid}}",
+                    container,
+                ]
+            ),
+            # Process names and host PIDs suffice for matching GPU ownership;
+            # omit command arguments and environment, which may contain tokens.
+            "processes": command_output(
+                ["docker", "top", container, "-eo", "pid,ppid,user,comm"]
+            ),
+        }
+        for container in containers["stdout"].splitlines()
+    ]
+
+
 def model_inventory(cache: Path) -> list[dict]:
     """Inspect MiniMax HF snapshot metadata, following normal cache symlinks."""
     snapshots = set()
@@ -112,6 +138,7 @@ def main() -> None:
         "cache_exists": cache.is_dir(),
         "cache_writable": os.access(cache, os.W_OK) if cache.is_dir() else False,
         "models": model_inventory(cache),
+        "containers": container_process_inventory(),
         "checks": [
             command_output(command)
             for command in (
@@ -127,6 +154,8 @@ def main() -> None:
                     "--json",
                 ],
                 ["amd-smi", "list", "--json"],
+                ["amd-smi", "process", "--json"],
+                ["rocm-smi", "--showpids", "--json"],
                 ["free", "-h"],
                 ["df", "-h", str(cache), os.environ.get("RUNNER_TEMP", "/tmp")],
                 ["docker", "version", "--format", "{{.Server.Version}}"],
