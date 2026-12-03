@@ -9,13 +9,13 @@ model inference has **not** been validated by this work yet.
 - Hardware: **MI350X**, as confirmed by the machine owner. Measurements from
   this machine must be reported as MI350X; MI355X needs separate measurement.
 - Branch: `minimax-mi350x`.
-- Download/cache directory: **`/data/hf_hub_cache`** on the runner host.
+- Download/cache directory: **`/data/ajith/models`** on the runner host.
 - Initial checkpoint target: `MiniMaxAI/MiniMax-M3.1-Flash`, with MXFP8 dense
   projections and serialized NVFP4 routed experts.
 - Checkpoint revision inspected on December 3, 2026:
   `ce7f4df87d2e05262f5775f373dac4772f134041` (public, ungated).
 
-Set `HF_HUB_CACHE=/data/hf_hub_cache` for downloads and serving. When using
+Set `HF_HUB_CACHE=/data/ajith/models` for downloads and serving. When using
 Docker, bind this directory at the same container path and pass the variable
 into the container. Do not silently use `/share_nfs/models` or append another
 `hub` directory. Pin the checkpoint revision when preparing a download.
@@ -23,7 +23,7 @@ into the container. Do not silently use `/share_nfs/models` or append another
 After verifying sufficient space on the runner, the download command is:
 
 ```bash
-export HF_HUB_CACHE=/data/hf_hub_cache
+export HF_HUB_CACHE=/data/ajith/models
 hf download MiniMaxAI/MiniMax-M3.1-Flash \
     --revision ce7f4df87d2e05262f5775f373dac4772f134041 \
     --cache-dir "$HF_HUB_CACHE"

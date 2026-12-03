@@ -21,7 +21,7 @@ jobs:
     runs-on: [self-hosted, linux, x64, mi350x]
     timeout-minutes: 5
     env:
-      HF_HUB_CACHE: /data/hf_hub_cache
+      HF_HUB_CACHE: /data/ajith/models
     steps:
       - uses: actions/checkout@v4
         with:
