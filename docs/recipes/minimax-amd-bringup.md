@@ -32,13 +32,28 @@ hf download MiniMaxAI/MiniMax-M3.1-Flash \
 This is the preparation command, not evidence that weights have been
 downloaded. The returned snapshot path is the model path for serving.
 
-The `MiniMax TokenSpeed MI350X bring-up` workflow currently performs only a
-read-only host and cached-model inventory. It records product names, GPU
-memory/activity, disk space, available images, checkpoint configurations and
-missing weight shards. It does not pull images, download weights, start a
-server, allocate GPUs or stop any process. Inventory success is not an
-inference correctness result. Snapshot metadata and shard presence are not
-content-hash validation of the weights.
+The `MiniMax TokenSpeed MI350X bring-up` workflow has three explicit phases:
+
+- `inventory`: inspect host and cached-model metadata without allocating GPUs.
+- `prepare`: download the pinned checkpoint in a CPU-only container while GPU
+  tests validate existing MiniMax routing, MSA attention and MXFP8 building
+  blocks from this checkout.
+- `kernels`: repeat the GPU validation without downloading weights.
+
+Dispatch `prepare` on branch `minimax-mi350x`. The preparation script resolves
+and records the local runner image's immutable ID and repository digests. It
+uses separate temporary Python environments inside containers and writes the
+model cache as the runner UID. Source mounts are read-only. Only containers
+named for this workflow run are removed on completion or cancellation.
+
+GPU suites run concurrently on gfx950 devices with less than 2 GiB already
+allocated; GPUs with larger existing allocations are left alone. Each suite
+must execute at least one passing test, and any failing suite fails the phase.
+The runner logs a heartbeat every 120 seconds during download and validation.
+Artifacts include package versions, GPU inventory, individual test logs and
+JUnit reports. Checkpoint verification checks configuration and indexed shard
+presence and size; it does not hash weight contents. These checks are building
+block validation, not full-model inference or throughput results.
 
 ## Integration boundary
 

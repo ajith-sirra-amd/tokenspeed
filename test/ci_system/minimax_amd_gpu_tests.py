@@ -1,0 +1,156 @@
+# Copyright (c) 2026 LightSeek Foundation
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+"""Validate existing MiniMax building blocks on otherwise idle gfx950 GPUs."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import torch
+
+ROOT = Path("tokenspeed-kernel/test")
+SUITES = [
+    ("routing", ["ops/moe/test_minimax_biased_grouped_topk.py"]),
+    (
+        "msa-bf16",
+        ["ops/test_attention_msa.py", "-k", "prefill_and_decode or qlen4"],
+    ),
+    (
+        "msa-fp8",
+        ["ops/test_attention_msa.py", "-k", "fp8_kv or sparse_kernels_skip"],
+    ),
+    ("mxfp8-gemm", ["amd/gfx950/ops/gemm/test_gluon_mxfp8_gfx950.py"]),
+    ("mxfp8-decode", ["amd/gfx950/ops/gemm/test_gluon_mxfp8_decode_gfx950.py"]),
+    ("mxfp8-skinny", ["amd/gfx950/ops/gemm/test_mxfp8_skinny_gfx950.py"]),
+    ("mxfp8-quant", ["ops/test_quantization.py", "-k", "mxfp8"]),
+    ("fp8-block", ["ops/test_fp8_quantization_block.py"]),
+]
+
+
+def run_lane(device: int, suites: list, output: Path) -> list[dict]:
+    results = []
+    for name, args in suites:
+        environment = dict(os.environ)
+        environment.update(
+            ROCR_VISIBLE_DEVICES=str(device),
+            HIP_VISIBLE_DEVICES="0",
+            CUDA_VISIBLE_DEVICES="0",
+            TRITON_CACHE_DIR=f"/tmp/triton-gpu-{device}",
+        )
+        report = output / f"{name}.xml"
+        command = [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-v",
+            "--tb=short",
+            "-o",
+            f"cache_dir=/tmp/pytest-{device}",
+            f"--junitxml={report}",
+            str(ROOT / args[0]),
+            *args[1:],
+        ]
+        print(f"GPU {device}: starting {name}", flush=True)
+        try:
+            with (output / f"{name}.log").open("w") as log:
+                process = subprocess.run(
+                    command,
+                    env=environment,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    timeout=1800,
+                    check=False,
+                )
+            result = {"suite": name, "gpu": device, "returncode": process.returncode}
+        except subprocess.TimeoutExpired:
+            result = {"suite": name, "gpu": device, "returncode": 124}
+        passed = 0
+        if report.is_file():
+            passed = sum(
+                1
+                for case in ET.parse(report).iter("testcase")
+                if not any(
+                    case.find(tag) is not None
+                    for tag in ("skipped", "error", "failure")
+                )
+            )
+        result["passed"] = passed
+        result["success"] = result["returncode"] == 0 and passed > 0
+        (output / f"{name}-status.json").write_text(json.dumps(result, indent=2) + "\n")
+        print(json.dumps(result), flush=True)
+        if not result["success"]:
+            print((output / f"{name}.log").read_text()[-6000:], flush=True)
+        results.append(result)
+    return results
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    if not torch.version.hip or not torch.cuda.is_available():
+        raise RuntimeError("ROCm PyTorch with visible AMD GPUs is required")
+    devices = []
+    eligible = []
+    for index in range(torch.cuda.device_count()):
+        properties = torch.cuda.get_device_properties(index)
+        free, total = torch.cuda.mem_get_info(index)
+        record = {
+            "index": index,
+            "name": properties.name,
+            "arch": properties.gcnArchName,
+            "free_bytes": free,
+            "total_bytes": total,
+        }
+        devices.append(record)
+        # Leave GPUs with existing allocations alone; do not stop other jobs.
+        if properties.gcnArchName.startswith("gfx950") and total - free < 2 * 1024**3:
+            eligible.append(index)
+    args.output.joinpath("gpu-inventory.json").write_text(
+        json.dumps(devices, indent=2) + "\n"
+    )
+    print(json.dumps({"devices": devices, "eligible": eligible}), flush=True)
+    if not eligible:
+        raise RuntimeError("No idle gfx950 GPU available for validation")
+    lanes = [SUITES[i :: len(eligible)] for i in range(len(eligible))]
+    with ThreadPoolExecutor(max_workers=len(eligible)) as pool:
+        futures = [
+            pool.submit(run_lane, device, suites, args.output)
+            for device, suites in zip(eligible, lanes)
+            if suites
+        ]
+        results = [result for future in futures for result in future.result()]
+    args.output.joinpath("kernel-results.json").write_text(
+        json.dumps(results, indent=2) + "\n"
+    )
+    if not all(result["success"] for result in results):
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()
