@@ -80,7 +80,7 @@ HIP library paths to diagnose preload/toolchain mismatches.
 The bring-up environment builds `torch_memory_saver==0.0.10` from source with
 `TMS_PLATFORM=hip`: the PyPI wheels target CUDA, and the previous 0.0.9.post1
 Python loader does not resolve ROCm libraries. This dependency change remains
-local to bring-up until release/resume is validated on the runner.
+dependent on a HIP source build; the ROCm requirement is pinned to 0.0.10.
 Artifacts include package versions, GPU inventory, individual test logs and
 JUnit reports. Checkpoint verification checks configuration and indexed shard
 presence and size; it does not hash weight contents. These checks are building
@@ -151,6 +151,15 @@ Run `47051015899` passed 14 conversion tests, including exact comparisons at
 MiniMax TP4/TP8 shapes and output addressing beyond 2 GiB. Its release/resume
 test stopped at the CUDA-only memory-saver dependency, before exercising the
 allocation lifecycle. Full conversion validation still requires that rerun.
+
+Run `47055348033` passed all 16 conversion tests in image
+`vllm/vllm-openai-rocm:nightly-rocm100-9c1d45c21836370104d4eb51d3b46eda20719c47`
+(local image ID prefix `13466c7b5ac8`, Torch 2.13.0+rocm10.0.0). This includes
+three release/resume cycles with first-use and warmed kernels. The earlier
+ROCm 7.2.4 runner image loads both system and Torch-bundled HIP libraries under
+the preload hook and fails Triton module loading; it is not a validated
+memory-saver deployment. Expert execution in the selected image still needs
+validation after fixing both AITER JIT and C++ cache directories.
 
 The experimental AITER adapter retains explicit shuffle metadata, converts the
 checkpoint's independent gate/up scales, uses MXFP8 dynamic activation
