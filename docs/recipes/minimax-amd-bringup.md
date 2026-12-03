@@ -231,6 +231,12 @@ detects the platform when imported; the CPU-only setup phase cannot import it.
 The GPU driver runs as a module from the checkout root so its shared bring-up
 helpers resolve through the same package path as the smoke client.
 Sparse layers continue through MSA. Generation is still pending.
+Run `47069559097` repeated all 60 checks but exposed a dense-leaf construction
+error: the MSA wrapper passed its sparse component to the MHA backend, which
+requires MHA-specific options. The wrapper now constructs an MHA compute
+configuration for dense leaves, preserving the shared MSA cache and forwarding
+the dense softmax threshold. Regression coverage binds the real dense and
+sparse leaves to an MSA pool, including default and explicit Triton selection.
 Triton compilation caches now persist with the image-specific environment,
 including separate GPU-test lanes, to avoid recompiling unchanged kernels on
 every retry.
