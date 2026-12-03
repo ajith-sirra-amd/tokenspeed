@@ -22,11 +22,11 @@
 
 # The CPU-only download survives GPU jobs, which publish results promptly.
 set -euo pipefail
-phase=${1:?Pass prepare, kernels, or conversion}
-[[ "$phase" == prepare || "$phase" == kernels || "$phase" == conversion ]]
+phase=${1:?Pass prepare, kernels, conversion, stack, or experts}
+[[ "$phase" == prepare || "$phase" == kernels || "$phase" == conversion || "$phase" == stack || "$phase" == experts ]]
 result_dir="$RUNNER_TEMP/minimax-$GITHUB_RUN_ID"
 mkdir -p "$result_dir"
-image=lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950
+image=${MINIMAX_IMAGE:-lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950}
 image_id=$(docker image inspect "$image" --format '{{.Id}}')
 docker image inspect "$image_id" --format '{{json .RepoDigests}}' > "$result_dir/image-digests.json"
 printf '%s\n' "$image_id" > "$result_dir/image-id.txt"
@@ -46,8 +46,18 @@ common=(--user "$(id -u):$(id -g)"
     -e PYTHONUNBUFFERED=1 -e PIP_INDEX_URL=https://pypi.org/simple
     -e PIP_RETRIES=1 -e PIP_TIMEOUT=30 -e PIP_CACHE_DIR=/tmp/pip-cache
     -e XDG_CACHE_HOME=/tmp/xdg-cache -e TRITON_CACHE_DIR=/tmp/triton-cache)
-docker run --rm "${common[@]}" "$image_id" python3 \
+docker run --rm "${common[@]}" --entrypoint python3 "$image_id" \
     test/ci_system/minimax_amd_checkpoint.py inspect --output /results/environment.json
+
+if [[ "$phase" == stack ]]; then
+    while IFS= read -r candidate; do
+        short_id=${candidate#sha256:}
+        docker run --rm "${common[@]}" --entrypoint python3 "$candidate" \
+            test/ci_system/minimax_amd_checkpoint.py inspect \
+            --output "/results/stack-${short_id:0:12}.json"
+    done < <(docker image ls --filter "reference=vllm/*" --format '{{.ID}}' | sort -u)
+    exit 0
+fi
 
 if [[ "$phase" == prepare ]]; then
     if docker container inspect "$download_name" >/dev/null 2>&1; then
@@ -69,7 +79,7 @@ if [[ "$phase" == prepare ]]; then
             --workdir "$download_dir" -e HF_HUB_CACHE -e HF_HOME=/tmp/hf-metadata \
             -e PYTHONUNBUFFERED=1 -e PIP_INDEX_URL=https://pypi.org/simple \
             -e PIP_RETRIES=1 -e PIP_TIMEOUT=30 -e PIP_CACHE_DIR=/tmp/pip-cache \
-            "$image_id" timeout 10800 bash -ec '
+            --entrypoint timeout "$image_id" 10800 bash -ec '
             python3 -m venv --system-site-packages /tmp/download-env
             source /tmp/download-env/bin/activate
             python -m pip install "huggingface_hub>=1.0,<2"
@@ -100,7 +110,7 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
     --mount "type=bind,src=$environment_dir,dst=/runner-env" \
     -e BRINGUP_PHASE="$phase" \
     -e PYTHONPATH=/workspace/tokenspeed-kernel/python:/workspace/tokenspeed-kernel-amd/python \
-    "$image_id" bash -ec '
+    --entrypoint bash "$image_id" -ec '
     # A nested venv inherits base Python, not the image venv containing Torch.
     python3 -c "import site; print(chr(10).join(site.getsitepackages()))" > /tmp/image-sites
     if [[ ! -x /runner-env/kernel/bin/python ]]; then

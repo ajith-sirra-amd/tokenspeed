@@ -113,7 +113,9 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
-        "--phase", choices=("prepare", "kernels", "conversion"), required=True
+        "--phase",
+        choices=("prepare", "kernels", "conversion", "experts"),
+        required=True,
     )
     args = parser.parse_args()
     if not torch.version.hip or not torch.cuda.is_available():
@@ -145,6 +147,8 @@ def main() -> None:
         if args.phase == "conversion"
         else SUITES
     )
+    if args.phase == "experts":
+        suites = [("aiter-experts", ["amd/gfx950/ops/moe/test_aiter_minimax_mxfp8.py"])]
     lanes = [suites[i :: len(eligible)] for i in range(len(eligible))]
     with ThreadPoolExecutor(max_workers=len(eligible)) as pool:
         futures = [

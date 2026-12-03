@@ -32,7 +32,7 @@ hf download MiniMaxAI/MiniMax-M3.1-Flash \
 This is the preparation command, not evidence that weights have been
 downloaded. The returned snapshot path is the model path for serving.
 
-The `MiniMax TokenSpeed MI350X bring-up` workflow has four explicit phases:
+The `MiniMax TokenSpeed MI350X bring-up` workflow has explicit phases:
 
 - `inventory`: inspect host and cached-model metadata without allocating GPUs.
 - `prepare`: download the pinned checkpoint in a CPU-only container while GPU
@@ -41,8 +41,14 @@ The `MiniMax TokenSpeed MI350X bring-up` workflow has four explicit phases:
 - `kernels`: repeat the GPU validation without downloading weights.
 - `conversion`: validate NVFP4-to-MXFP8 conversion at MiniMax TP4/TP8 shapes,
   including separate gate/up scales and the intermediate BF16 rounding.
+- `stack`: inspect PyTorch and package versions in existing vLLM images,
+  without allocating GPUs, to select a compatible optional AITER environment.
+- `experts`: test the experimental AITER expert adapter explicitly. It requires
+  an image containing a compatible AITER/FlyDSL stack. It is not yet part of
+  normal model backend discovery.
 
-Dispatch `prepare` on branch `minimax-mi350x`. The preparation script resolves
+Dispatch `prepare` on branch `minimax-mi350x`. The optional image input selects
+an existing local image; the workflow never silently pulls another stack. The preparation script resolves
 and records the local runner image's immutable ID and repository digests. It
 uses separate Python environments inside containers and writes the
 model cache as the runner UID. Source mounts are read-only. Only the GPU container
@@ -114,3 +120,20 @@ capability guard alone is not an implementation.
 Only validated configurations should be promoted into the main model recipes
 or described as supported. A working MI350X result does not establish MI355X
 throughput.
+
+## Verified preparation on December 3, 2026
+
+Run `47049260727` downloaded the pinned checkpoint into
+`/data/ajith/models/models--MiniMaxAI--MiniMax-M3.1-Flash/snapshots/ce7f4df87d2e05262f5775f373dac4772f134041`.
+The target and DSpark indices reference 49 present, nonempty shards totaling
+252,418,287,306 bytes. The first GPU validation attempt failed because a nested
+Python environment did not inherit the image's ROCm PyTorch environment; the
+follow-up explicitly inherits those package paths and caches its dependencies.
+No inference or throughput result is established by this preparation.
+
+The experimental AITER adapter retains explicit shuffle metadata, converts the
+checkpoint's independent gate/up scales, uses MXFP8 dynamic activation
+quantization, and validates generalized SwiGLU alpha 1.702 / beta 1.0. Initial
+scope is EP=1 with tensor parallelism owned by TokenSpeed. It rejects deferred
+finalization and PDL. The model's existing capability guard remains in place
+until this provider and the model path pass GPU validation.

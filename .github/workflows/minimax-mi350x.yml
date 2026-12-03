@@ -9,7 +9,12 @@ on:
         required: true
         default: prepare
         type: choice
-        options: [inventory, prepare, kernels, conversion]
+        options: [inventory, prepare, kernels, conversion, stack, experts]
+      image:
+        description: Existing local image for kernel validation
+        required: true
+        default: lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950
+        type: string
 
 permissions:
   contents: read
@@ -46,6 +51,7 @@ jobs:
         if: inputs.phase != '' && inputs.phase != 'inventory'
         env:
           BRINGUP_PHASE: ${{ inputs.phase }}
+          MINIMAX_IMAGE: ${{ inputs.image }}
         run: |
           bash test/ci_system/minimax_amd_prepare.sh "$BRINGUP_PHASE"
       - name: Save preparation and kernel results
