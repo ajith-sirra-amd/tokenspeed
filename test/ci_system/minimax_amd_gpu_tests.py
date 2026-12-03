@@ -58,7 +58,9 @@ SUITES = [
 ]
 
 
-def wait_for_devices(output: Path, *, timeout_seconds: int) -> list[int]:
+def wait_for_devices(
+    output: Path, *, timeout_seconds: int, required_devices: int
+) -> list[int]:
     """Poll existing allocations without stopping or resetting another workload."""
     deadline = time.monotonic() + timeout_seconds
     while True:
@@ -88,14 +90,17 @@ def wait_for_devices(output: Path, *, timeout_seconds: int) -> list[int]:
         with output.joinpath("gpu-availability.jsonl").open("a") as log:
             log.write(json.dumps(record) + "\n")
         print(json.dumps(record), flush=True)
-        if eligible:
+        if len(eligible) >= required_devices:
             return eligible
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise RuntimeError(
-                "No idle gfx950 GPU became available before the wait deadline"
+                f"Need {required_devices} idle gfx950 GPUs before the wait deadline"
             )
-        print(f"Waiting for a free gfx950 GPU; {remaining:.0f}s remain", flush=True)
+        print(
+            f"Waiting for {required_devices} free gfx950 GPUs; {remaining:.0f}s remain",
+            flush=True,
+        )
         time.sleep(min(120, remaining))
 
 
@@ -162,13 +167,13 @@ def main() -> None:
     parser.add_argument("--idle-wait-seconds", type=int, required=True)
     parser.add_argument(
         "--phase",
-        choices=("prepare", "kernels", "conversion", "experts", "runtime"),
+        choices=("prepare", "kernels", "conversion", "experts", "runtime", "smoke"),
         required=True,
     )
     args = parser.parse_args()
     if args.idle_wait_seconds < 0:
         parser.error("--idle-wait-seconds must be nonnegative")
-    if args.phase == "experts":
+    if args.phase in ("experts", "smoke"):
         spec = importlib.util.find_spec("aiter")
         if spec is None or spec.origin is None:
             raise RuntimeError("The expert phase requires an installed AITER package")
@@ -185,13 +190,17 @@ def main() -> None:
             )
     if not torch.version.hip or not torch.cuda.is_available():
         raise RuntimeError("ROCm PyTorch with visible AMD GPUs is required")
-    eligible = wait_for_devices(args.output, timeout_seconds=args.idle_wait_seconds)
+    eligible = wait_for_devices(
+        args.output,
+        timeout_seconds=args.idle_wait_seconds,
+        required_devices=8 if args.phase == "smoke" else 1,
+    )
     suites = (
         [("expert-conversion", ["ops/test_nvfp4_to_mxfp8.py"])]
         if args.phase == "conversion"
         else SUITES
     )
-    if args.phase == "experts":
+    if args.phase in ("experts", "smoke"):
         expert_test = "amd/gfx950/ops/moe/test_aiter_minimax_mxfp8.py"
         suites = [
             (
@@ -209,13 +218,14 @@ def main() -> None:
             SUITES[6],
             ("expert-conversion", ["ops/test_nvfp4_to_mxfp8.py"]),
         ]
-    if args.phase == "runtime":
-        suites = [
+    if args.phase in ("runtime", "smoke"):
+        model_suites = [
             (
                 "runtime-model",
                 [str(Path("test/runtime/models/test_minimax_m3.py").resolve())],
             ),
         ]
+        suites = model_suites if args.phase == "runtime" else suites + model_suites
     lanes = [suites[i :: len(eligible)] for i in range(len(eligible))]
     with ThreadPoolExecutor(max_workers=len(eligible)) as pool:
         futures = [
@@ -229,6 +239,23 @@ def main() -> None:
     )
     if not all(result["success"] for result in results):
         raise SystemExit(1)
+    if args.phase == "smoke":
+        with (args.output / "smoke.log").open("w") as log:
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "test.ci_system.minimax_amd_smoke",
+                    "--cache-dir",
+                    os.environ["HF_HUB_CACHE"],
+                    "--output",
+                    str(args.output),
+                ],
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                check=True,
+                timeout=1500,
+            )
 
 
 if __name__ == "__main__":

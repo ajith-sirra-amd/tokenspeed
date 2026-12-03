@@ -106,6 +106,7 @@ def aiter_mxfp8_process_weights(plan: dict, w: torch.nn.Module) -> AiterMxfp8Wei
         "ep_size": frozenset({1}),
         "supports_all_to_all_ep": frozenset({False}),
         "ispp_alignment": frozenset({64}),
+        "hidden_alignment": frozenset({64}),
         "internal_activation_dtype": frozenset({"input"}),
         "supports_bias": frozenset({False}),
         "combine_order": frozenset({"rank"}),

@@ -340,7 +340,12 @@ def test_minimax_m3_mixed_precision_quant_dispatch(
         MinimaxM3QKVParallelLinearWithIndexer,
     )
 
-    model = _build_model(monkeypatch, quant_config=_mixed_precision_config())
+    config = _tiny_config()
+    # TP4 leaves 64 intermediate channels, a complete AMD weight tile.
+    config.text_config.intermediate_size = 256
+    model = _build_model(
+        monkeypatch, quant_config=_mixed_precision_config(), config=config
+    )
     attn = model.model.layers[3].self_attn
     # Sparse layers fuse q/k/v/index_q/index_k into one projection; its MXFP8
     # dispatch confirms the index members resolved to MXFP8 via the qkv unfuse.
@@ -418,13 +423,20 @@ def test_minimax_m3_mxfp8_nvfp4_quant_dispatch_and_expert_names(
         == "mxfp8_nvfp4"
     )
     quant_config = Mxfp8Nvfp4Config.from_config(hf_quant_config)
-    model = _build_model(monkeypatch, quant_config=quant_config)
+    config = _tiny_config()
+    config.text_config.intermediate_size = 256
+    model = _build_model(monkeypatch, quant_config=quant_config, config=config)
     layer = model.model.layers[3]
     assert isinstance(layer.self_attn.qkv_proj.quant_method, Fp8LinearMethod)
     assert isinstance(
         layer.mlp.shared_experts.gate_up_proj.quant_method, Fp8LinearMethod
     )
     assert layer.mlp.experts._quant_kind == "nvfp4"
+    if torch.version.hip:
+        assert (
+            layer.mlp.experts.plan["apply_kernel_name"]
+            == "aiter_mxfp8_precomputed_moe_apply"
+        )
 
     # compressed-tensors global scales are multipliers; the runtime loads
     # their reciprocals under the ModelOpt names.
@@ -446,6 +458,35 @@ def test_minimax_m3_mxfp8_nvfp4_quant_dispatch_and_expert_names(
     }
     assert renamed[f"{expert}.weight_scale_2"].item() == 0.25
     assert renamed[f"{expert}.input_scale"].item() == 2.0
+
+
+@pytest.mark.parametrize(
+    "vendor,arch,minimum",
+    [
+        ("nvidia", (9, 0), 100),
+        ("nvidia", (10, 0), 100),
+        ("amd", (9, 5), 95),
+        ("amd", (9, 4), None),
+        ("amd", (12, 5), None),
+    ],
+)
+def test_mxfp8_nvfp4_hardware_admission(monkeypatch, vendor, arch, minimum):
+    from dataclasses import replace
+
+    from tokenspeed_kernel.platform import ArchVersion, current_platform
+
+    from tokenspeed.runtime.layers.quantization import mxfp8_nvfp4
+
+    # Only hardware discovery is substituted; use the real quantization config.
+    platform = replace(
+        current_platform(), vendor=vendor, arch_version=ArchVersion(*arch)
+    )
+    monkeypatch.setattr(mxfp8_nvfp4, "current_platform", lambda: platform)
+    if minimum is None:
+        with pytest.raises(ValueError, match="requires gfx950"):
+            mxfp8_nvfp4.Mxfp8Nvfp4Config.get_min_capability()
+    else:
+        assert mxfp8_nvfp4.Mxfp8Nvfp4Config.get_min_capability() == minimum
 
 
 def test_minimax_m3_dspark_draft_layout_and_checkpoint_names() -> None:

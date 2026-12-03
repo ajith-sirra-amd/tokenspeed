@@ -44,8 +44,9 @@ The `MiniMax TokenSpeed MI350X bring-up` workflow has explicit phases:
 - `stack`: inspect PyTorch and package versions in existing vLLM images,
   without allocating GPUs, to select a compatible optional AITER environment.
 - `experts`: test the experimental AITER expert adapter explicitly. It requires
-  an image containing a compatible AITER/FlyDSL stack. It is not yet part of
-  normal model backend discovery.
+  an image containing a compatible AITER/FlyDSL stack. The optional provider is
+  registered through normal kernel discovery; select it explicitly with
+  `--moe-backend aiter_mxfp8` during bring-up.
   The eight numerical cases are distributed across available GPUs and include
   MiniMax's full 128-expert bank. Artifacts retain the installed AITER API sources
   to distinguish adapter bugs from dependency-version differences.
@@ -53,6 +54,13 @@ The `MiniMax TokenSpeed MI350X bring-up` workflow has explicit phases:
   dispatched source commit in the selected AITER image, check the CLI, then
   run MiniMax model-construction tests with an available GPU. It does not load
   the full checkpoint or serve requests.
+- `smoke`: build the runtime, require all eight GPUs to be available, then run
+  the expert and model-construction suites. Only if every suite passes, start
+  a fresh target-only TP8 server with BF16 cache, eager execution, 4K maximum
+  context, 16K total cache tokens and eight sequence slots. Three short
+  completion requests cover sequential and concurrent generation. Startup is
+  limited to 15 minutes. Commands, server logs and responses are artifacts;
+  successful smoke execution is not an accuracy or throughput benchmark.
 
 Dispatch `prepare` on branch `minimax-mi350x`. The optional image input selects
 an existing local image; the workflow never silently pulls another stack. The preparation script resolves
@@ -134,10 +142,11 @@ The vLLM reference inspected for this work is commit
   NVFP4 cache writes and their host wrappers.
 
 TokenSpeed already provides gfx950 MXFP8 dense GEMMs and portable MiniMax MSA
-prefill/decode. Its current MiniMax mixed quantization selects NVFP4 experts
-and requires capability 100; its general AMD FP8 MoE kernels do not by
-themselves supply the required MXFP8 1x32-scale expert path. Removing the
-capability guard alone is not an implementation.
+prefill/decode. The experimental provider converts NVFP4 checkpoint experts to
+MXFP8 with group32 scales and uses AITER for execution. Hardware admission for
+`mxfp8_nvfp4` accepts gfx950 through that provider and retains capability 100
+for native NVIDIA execution. Other AMD architectures are rejected. This is
+bring-up enablement; it does not establish full-model inference correctness.
 
 ## Validation sequence
 
@@ -186,12 +195,18 @@ Run `47055348033` passed all 16 conversion tests in image
 three release/resume cycles with first-use and warmed kernels. The earlier
 ROCm 7.2.4 runner image loads both system and Torch-bundled HIP libraries under
 the preload hook and fails Triton module loading; it is not a validated
-memory-saver deployment. Expert execution in the selected image still needs
-validation after fixing both AITER JIT and C++ cache directories.
+memory-saver deployment.
+
+Run `47062011388` passed all 31 expert-phase GPU tests in the selected ROCm 10
+image, plus two CPU admission checks. The GPU checks cover all eight numerical
+cases and graph replay, repeated weight release/resume, unsupported-semantics
+rejection, activation quantization and weight conversion. This run uses writable
+AITER/FlyDSL caches and `AITER_FLYDSL_FORCE_REDUCE=1`. No comparison tolerance
+was relaxed. Full-model generation remains a separate validation gate.
 
 The experimental AITER adapter retains explicit shuffle metadata, converts the
 checkpoint's independent gate/up scales, uses MXFP8 dynamic activation
 quantization, and validates generalized SwiGLU alpha 1.702 / beta 1.0. Initial
 scope is EP=1 with tensor parallelism owned by TokenSpeed. It rejects deferred
-finalization and PDL. The model's existing capability guard remains in place
-until this provider and the model path pass GPU validation.
+finalization and PDL. Runtime tests verify that MiniMax model construction
+selects this provider and preserves the checkpoint's global-scale convention.

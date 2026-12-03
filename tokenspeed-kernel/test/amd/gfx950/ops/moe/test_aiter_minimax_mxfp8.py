@@ -33,9 +33,6 @@ from utils import is_cdna4
 if not is_cdna4():
     pytest.skip("gfx950 is required", allow_module_level=True)
 
-# Explicit test import: the experimental provider is not in normal discovery yet.
-import tokenspeed_kernel.ops.moe.aiter  # noqa: E402,F401
-
 
 @dataclass(frozen=True)
 class SwiGLU:

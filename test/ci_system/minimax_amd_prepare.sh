@@ -22,8 +22,8 @@
 
 # The CPU-only download survives GPU jobs, which publish results promptly.
 set -euo pipefail
-phase=${1:?Pass prepare, kernels, conversion, stack, experts, or runtime}
-[[ "$phase" == prepare || "$phase" == kernels || "$phase" == conversion || "$phase" == stack || "$phase" == experts || "$phase" == runtime ]]
+phase=${1:?Pass prepare, kernels, conversion, stack, experts, runtime, or smoke}
+[[ "$phase" == prepare || "$phase" == kernels || "$phase" == conversion || "$phase" == stack || "$phase" == experts || "$phase" == runtime || "$phase" == smoke ]]
 stage=${2:?Pass setup or tests}
 [[ "$stage" == setup || "$stage" == tests ]]
 result_dir="$RUNNER_TEMP/minimax-$GITHUB_RUN_ID"
@@ -31,7 +31,7 @@ mkdir -p "$result_dir"
 image=${MINIMAX_IMAGE:-lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950}
 image_id=$(docker image inspect "$image" --format '{{.Id}}')
 base_image_id="$image_id"
-if [[ "$phase" == runtime ]]; then
+if [[ "$phase" == runtime || "$phase" == smoke ]]; then
     # Add CPU build headers without replacing the selected ROCm/Torch stack.
     read -r dockerfile_hash _ < <(sha256sum test/ci_system/minimax_amd_runtime.Dockerfile)
     source_image="ts-minimax-source:${base_image_id#sha256:}"
@@ -123,11 +123,14 @@ download_status() {
 environment_dir="$RUNNER_WORKSPACE/.minimax-env-${base_image_id#sha256:}"
 mkdir -p "$environment_dir"
 source_mount=()
-if [[ "$phase" == runtime ]]; then
+if [[ "$phase" == runtime || "$phase" == smoke ]]; then
     snapshot_dir="$environment_dir/source-$GITHUB_SHA"
     mkdir -p "$snapshot_dir"
     git archive HEAD | tar -xf - -C "$snapshot_dir"
     source_mount=(--mount "type=bind,src=$snapshot_dir,dst=/runtime-src")
+fi
+if [[ "$phase" == smoke ]]; then
+    source_mount+=(--mount "type=bind,src=$HF_HUB_CACHE,dst=$HF_HUB_CACHE,readonly")
 fi
 groups=()
 devices=()
@@ -141,7 +144,7 @@ log_file="$result_dir/$stage.log"
 docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
     "${devices[@]}" "${source_mount[@]}" \
     --mount "type=bind,src=$environment_dir,dst=/runner-env" \
-    -e BRINGUP_PHASE="$phase" -e BRINGUP_STAGE="$stage" -e GITHUB_SHA \
+    -e BRINGUP_PHASE="$phase" -e BRINGUP_STAGE="$stage" -e GITHUB_SHA -e HF_HUB_CACHE \
     -e AITER_JIT_DIR=/runner-env/aiter-jit \
     -e AITER_ROOT_DIR=/runner-env/aiter-cpp \
     -e FLYDSL_RUNTIME_CACHE_DIR=/runner-env/flydsl-cache \
@@ -174,7 +177,7 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
         ldd "$saver_binary" > /results/memory-saver-libraries.txt
         python -m pip freeze > /results/kernel-packages.txt
         python -m pytest -q test/ci_system/test_minimax_amd_gpu_admission.py
-        if [[ "$BRINGUP_PHASE" == runtime ]]; then
+        if [[ "$BRINGUP_PHASE" == runtime || "$BRINGUP_PHASE" == smoke ]]; then
             timeout 3000 bash test/ci_system/minimax_amd_install_runtime.sh
         fi
         exit 0
