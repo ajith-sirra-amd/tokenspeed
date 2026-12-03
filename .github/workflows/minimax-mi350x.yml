@@ -1,0 +1,41 @@
+name: MiniMax TokenSpeed MI350X bring-up
+run-name: MiniMax-M3.1-Flash / TokenSpeed / MI350X | host and model inventory
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [minimax-mi350x]
+    paths:
+      - .github/workflows/minimax-mi350x.yml
+      - test/ci_system/minimax_amd_preflight.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: minimax-mi350x-inventory
+  cancel-in-progress: false
+
+jobs:
+  inventory:
+    runs-on: [self-hosted, linux, x64, mi350x]
+    timeout-minutes: 5
+    env:
+      HF_HUB_CACHE: /data/hf_hub_cache
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inspect host and cached checkpoints without allocating GPUs
+        run: |
+          set -euo pipefail
+          python3 test/ci_system/minimax_amd_preflight.py \
+            --cache-dir "$HF_HUB_CACHE" \
+            --output "$RUNNER_TEMP/minimax-mi350x-inventory.json"
+      - name: Save inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: minimax-mi350x-inventory-${{ github.run_id }}
+          path: ${{ runner.temp }}/minimax-mi350x-inventory.json
+          if-no-files-found: error

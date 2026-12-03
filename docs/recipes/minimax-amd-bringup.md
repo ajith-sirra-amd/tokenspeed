@@ -1,0 +1,88 @@
+# MiniMax M3.1 on AMD: bring-up status
+
+This branch prepares MiniMax-M3.1-Flash for TokenSpeed on AMD gfx950. Full
+model inference has **not** been validated by this work yet.
+
+## Development machine and model cache
+
+- Runner: `tokenspeed-mi350x-01`, custom label `mi350x`.
+- Hardware: **MI350X**, as confirmed by the machine owner. Measurements from
+  this machine must be reported as MI350X; MI355X needs separate measurement.
+- Branch: `minimax-mi350x`.
+- Download/cache directory: **`/data/hf_hub_cache`** on the runner host.
+- Initial checkpoint target: `MiniMaxAI/MiniMax-M3.1-Flash`, with MXFP8 dense
+  projections and serialized NVFP4 routed experts.
+- Checkpoint revision inspected on December 3, 2026:
+  `ce7f4df87d2e05262f5775f373dac4772f134041` (public, ungated).
+
+Set `HF_HUB_CACHE=/data/hf_hub_cache` for downloads and serving. When using
+Docker, bind this directory at the same container path and pass the variable
+into the container. Do not silently use `/share_nfs/models` or append another
+`hub` directory. Pin the checkpoint revision when preparing a download.
+
+After verifying sufficient space on the runner, the download command is:
+
+```bash
+export HF_HUB_CACHE=/data/hf_hub_cache
+hf download MiniMaxAI/MiniMax-M3.1-Flash \
+    --revision ce7f4df87d2e05262f5775f373dac4772f134041 \
+    --cache-dir "$HF_HUB_CACHE"
+```
+
+This is the preparation command, not evidence that weights have been
+downloaded. The returned snapshot path is the model path for serving.
+
+The `MiniMax TokenSpeed MI350X bring-up` workflow currently performs only a
+read-only host and cached-model inventory. It records product names, GPU
+memory/activity, disk space, available images, checkpoint configurations and
+missing weight shards. It does not pull images, download weights, start a
+server, allocate GPUs or stop any process. Inventory success is not an
+inference correctness result. Snapshot metadata and shard presence are not
+content-hash validation of the weights.
+
+## Integration boundary
+
+The existing TokenSpeed MiniMax model and DSpark implementation remain the
+starting point. Runtime code dispatches kernels through `tokenspeed-kernel`.
+Vendor libraries and adapted kernels belong behind that package boundary.
+
+The vLLM reference inspected for this work is commit
+`8a36f080e2a28a91137d86ef503eab6e37d0a9d4`:
+
+- `vllm/model_executor/layers/quantization/utils/nvfp4_emulation_utils.py`
+  dequantizes expert weights in bounded chunks, preserving the checkpoint's
+  global-scale convention and the distinct gate/up scales.
+- `vllm/model_executor/layers/quantization/online/mxfp8.py` requantizes those
+  chunks to MXFP8.
+- `vllm/model_executor/layers/fused_moe/experts/aiter_mxfp8_moe.py` executes
+  MXFP8 experts through AITER, including MiniMax's generalized SwiGLU.
+- `vllm/models/minimax_m3/amd/` contains AMD sparse attention, index scoring,
+  NVFP4 cache writes and their host wrappers.
+
+TokenSpeed already provides gfx950 MXFP8 dense GEMMs and portable MiniMax MSA
+prefill/decode. Its current MiniMax mixed quantization selects NVFP4 experts
+and requires capability 100; its general AMD FP8 MoE kernels do not by
+themselves supply the required MXFP8 1x32-scale expert path. Removing the
+capability guard alone is not an implementation.
+
+## Validation sequence
+
+1. Inventory the actual runner, available ROCm image and cached model revision.
+2. Implement and test expert weight conversion and AMD MoE dispatch. Check
+   distinct gate/up global scales, routing weights, clamping and SwiGLU
+   semantics against the working vLLM path.
+3. Validate a short target-only prefill/decode using an explicitly documented
+   cache format. This first correctness configuration is not a performance
+   comparison with the optimized vLLM NVFP4-cache configuration.
+4. Adapt NVFP4 attention and index-cache kernels to TokenSpeed's cache
+   allocation, page tables and graph execution. Validate batching, prefix
+   reuse, request retraction and memory release/resume.
+5. Enable DSpark and validate target verification and accepted-token handling.
+6. Compare with vLLM using the same checkpoint, precision, client workload and
+   MI350X hardware. Profile the correct baseline before proposing new kernel
+   optimizations; check existing PRs for duplication and preserve attribution
+   for any reused code.
+
+Only validated configurations should be promoted into the main model recipes
+or described as supported. A working MI350X result does not establish MI355X
+throughput.
