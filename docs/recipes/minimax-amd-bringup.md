@@ -10,6 +10,10 @@ validation remain pending. MI355X validation is separate.
   `/data/ajith/models`.
 - MI355X runner: `tokenspeed-mi355x-01`, custom label `mi355x`, model mount
   `/share_nfs/models`. Verify the selected checkpoint before serving.
+- The MI355X runner shares host `pit2-p03-g40` with the comparison runner
+  `mi355x-amd_pit2_01` (label `cluster:mi355x-amds-`). Schedule these
+  sequentially and verify GPU release between jobs. GitHub concurrency groups
+  do not enforce exclusion across repositories.
 - Report measurements with the actual GPU type; the two machines have separate
   workflow concurrency groups.
 - Branch: `minimax-mi350x`.
@@ -67,6 +71,35 @@ The `MiniMax TokenSpeed AMD bring-up` workflow has explicit phases:
   responses before failing. Startup is
   limited to 15 minutes. Commands, server logs and responses are artifacts;
   successful smoke execution is not an accuracy or throughput benchmark.
+- `benchmark`: run a target-only TP8 fixed-length sweep with the stock
+  `evalscope perf` executable, pinned to EvalScope 1.15.1 in an isolated client
+  environment. Each prompt is exactly 8,192 token IDs: 5,734 shared prefix
+  tokens plus 2,458 suffix tokens. `ignore_eos` and minimum/maximum output
+  lengths require 1,024 output tokens. This synthetic workload measures
+  throughput, not answer quality. A prefix-only, one-output-token warm-up
+  precedes C1, C8, C16, C32 and C64. Each point submits for 300 seconds and
+  then drains in-flight requests; reported throughput uses elapsed time
+  including that drain. A 900-second request timeout and 1,250-second client
+  bound prevent indefinite runs. The 4,096-request ceiling is a safety limit;
+  reaching it before five minutes fails validation.
+  Server limits are 10,240 tokens per sequence, 655,360 total cache tokens
+  and 64 sequence slots, with GPU prefix caching enabled, Host L2 disabled,
+  BF16 KV, eager execution and no speculation. The larger cache can hold
+  C64 even without sharing. The requested 70% prefix is a workload property;
+  actual block-aligned reuse is measured from engine admission counters on
+  port 8081, separately for each point, excluding warm-up. Artifacts include
+  exact client/server commands, request data, metrics snapshots and incremental
+  `benchmark-summary.json` / `.csv`. Input throughput includes cached tokens.
+  Run names use `MiniMax 3.1 | MI355X | TP8 8K-1K C1-64` (or MI350X).
+- `profile`: repeat the model correctness gate, measure a short unprofiled
+  C4 chat workload (8 requests, maximum 64 output tokens), then capture the
+  first 12 forwards of a separate C4 workload with TokenSpeed's profiler.
+  This is a diagnostic workload, not a tuned throughput baseline. The server
+  explicitly enables ROCm tool registration with `HSA_TOOLS_DISABLE_REGISTER=0`.
+  Reports require actual GPU kernel events from all eight TP ranks; CPU-only
+  traces fail validation. Artifacts include the requests and timings, compressed
+  traces, `kernel-summary.json`, and `top-10-kernels.csv`. Kernel percentages
+  use summed device kernel duration across ranks, not elapsed wall time.
 - `accuracy`: repeat the smoke validation, then use the existing
   `test/single_request_benchmark/gsm8k_decode.py` chat client on the first 32
   GSM8K test questions. It runs greedy generation at concurrency four, with

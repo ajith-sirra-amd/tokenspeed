@@ -1,5 +1,5 @@
 name: MiniMax TokenSpeed AMD bring-up
-run-name: MiniMax-M3.1-Flash / TokenSpeed / ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | ${{ inputs.phase || 'inventory' }}
+run-name: MiniMax 3.1 | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | ${{ fromJSON('{"inventory":"GPU check","prepare":"Setup","kernels":"Kernel tests","conversion":"Weight conversion","stack":"Stack check","experts":"Expert tests","runtime":"Runtime build","smoke":"Chat check","accuracy":"Accuracy","profile":"Profile","benchmark":"TP8 8K-1K C1-64"}')[inputs.phase || 'inventory'] }}
 
 on:
   workflow_dispatch:
@@ -25,7 +25,7 @@ on:
         required: true
         default: prepare
         type: choice
-        options: [inventory, prepare, kernels, conversion, stack, experts, runtime, smoke, accuracy]
+        options: [inventory, prepare, kernels, conversion, stack, experts, runtime, smoke, accuracy, benchmark, profile]
       image:
         description: Image reference for validation (pulled if absent; use a digest to pin)
         required: true
@@ -47,7 +47,7 @@ jobs:
       - linux
       - x64
       - ${{ inputs.runner_label || 'mi350x' }}
-    timeout-minutes: 90
+    timeout-minutes: 150
     env:
       HF_HUB_CACHE: ${{ inputs.model_cache || (inputs.runner_label == 'mi355x' && '/share_nfs/models' || '/data/ajith/models') }}
       MINIMAX_HARDWARE: ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }}
@@ -72,7 +72,7 @@ jobs:
           if-no-files-found: error
       - name: Prepare Python dependencies and image stack
         if: inputs.phase != '' && inputs.phase != 'inventory'
-        timeout-minutes: ${{ (inputs.phase == 'runtime' || inputs.phase == 'smoke' || inputs.phase == 'accuracy') && 60 || 25 }}
+        timeout-minutes: ${{ (inputs.phase == 'runtime' || inputs.phase == 'smoke' || inputs.phase == 'accuracy' || inputs.phase == 'benchmark' || inputs.phase == 'profile') && 60 || 25 }}
         env:
           BRINGUP_PHASE: ${{ inputs.phase }}
           MINIMAX_IMAGE: ${{ inputs.image }}
@@ -80,7 +80,7 @@ jobs:
           bash test/ci_system/minimax_amd_prepare.sh "$BRINGUP_PHASE" setup
       - name: Validate MiniMax kernels and model construction
         if: inputs.phase != '' && inputs.phase != 'inventory' && inputs.phase != 'stack'
-        timeout-minutes: ${{ (inputs.phase == 'smoke' || inputs.phase == 'accuracy') && 60 || 35 }}
+        timeout-minutes: ${{ (inputs.phase == 'smoke' || inputs.phase == 'accuracy' || inputs.phase == 'benchmark' || inputs.phase == 'profile') && 120 || 35 }}
         env:
           BRINGUP_PHASE: ${{ inputs.phase }}
           MINIMAX_IMAGE: ${{ inputs.image }}

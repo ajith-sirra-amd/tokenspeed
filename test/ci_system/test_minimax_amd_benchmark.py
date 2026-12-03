@@ -1,0 +1,94 @@
+# Copyright (c) 2026 LightSeek Foundation
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+from test.ci_system.minimax_amd_benchmark import (
+    benchmark_row,
+    cache_counters,
+    cache_hit_percent,
+)
+
+import pytest
+
+
+def test_cache_delta_excludes_previous_work_and_sums_ranks():
+    before = {"prompt": 100, "device_hit": 25, "host_hit": 0, "peer_hit": 0}
+    exposition = "\n".join(
+        [
+            'tokenspeed:prefix_prompt_tokens_total{rank="0"} 550',
+            'tokenspeed:prefix_prompt_tokens_total{rank="1"} 550',
+            'tokenspeed:prefix_device_hit_tokens_total{rank="0"} 725',
+            'tokenspeed:prefix_host_hit_tokens_total{rank="0"} 0',
+            'tokenspeed:prefix_peer_hit_tokens_total{rank="0"} 0',
+            'tokenspeed:prefix_prompt_tokens_created{rank="0"} 123456',
+        ]
+    )
+    assert cache_hit_percent(before, cache_counters(exposition)) == 70
+
+
+def test_missing_cache_reporting_is_not_reported_as_zero_hits():
+    with pytest.raises(ValueError, match="Missing"):
+        cache_counters("# no engine counters\n")
+
+
+@pytest.mark.parametrize("prompt,hit", [(0, 0), (100, 101), (-1, 0)])
+def test_invalid_cache_deltas_rejected(prompt, hit):
+    before = {"prompt": 0, "device_hit": 0, "host_hit": 0, "peer_hit": 0}
+    with pytest.raises(ValueError):
+        cache_hit_percent(before, {**before, "prompt": prompt, "device_hit": hit})
+
+
+@pytest.fixture
+def client_summary():
+    return {
+        "Concurrency": 8,
+        "Success Requests": 80,
+        "Failed Requests": 0,
+        "Avg Input Tokens": 8192,
+        "Avg Output Tokens": 1024,
+        "Test Duration (s)": 320,
+        "Output Throughput (tok/s)": 256,
+        "Avg TPOT (ms)": 25,
+        "Avg TTFT (ms)": 150,
+    }
+
+
+def test_throughput_uses_duration_including_drain(client_summary):
+    row = benchmark_row(client_summary, concurrency=8, cache_percent=68.75)
+    assert row["input_tokens_per_second"] == 2048
+    assert row["output_tokens_per_second_per_gpu"] == 32
+    assert row["decode_tokens_per_second_per_user"] == 40
+    assert row["prefix_cache_hit_percent"] == 68.75
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("Success Requests", 0),
+        ("Failed Requests", 1),
+        ("Avg Input Tokens", 8193),
+        ("Avg Output Tokens", 12),
+        ("Concurrency", 1),
+        ("Test Duration (s)", 200),
+        ("Output Throughput (tok/s)", float("nan")),
+    ],
+)
+def test_incomplete_or_wrong_workload_is_rejected(client_summary, key, value):
+    with pytest.raises(ValueError):
+        benchmark_row({**client_summary, key: value}, concurrency=8, cache_percent=70)

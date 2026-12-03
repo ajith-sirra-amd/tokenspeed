@@ -22,8 +22,8 @@
 
 # The CPU-only download survives GPU jobs, which publish results promptly.
 set -euo pipefail
-phase=${1:?Pass prepare, kernels, conversion, stack, experts, runtime, smoke, or accuracy}
-[[ "$phase" == prepare || "$phase" == kernels || "$phase" == conversion || "$phase" == stack || "$phase" == experts || "$phase" == runtime || "$phase" == smoke || "$phase" == accuracy ]]
+phase=${1:?Pass prepare, kernels, conversion, stack, experts, runtime, smoke, accuracy, benchmark, or profile}
+[[ "$phase" == prepare || "$phase" == kernels || "$phase" == conversion || "$phase" == stack || "$phase" == experts || "$phase" == runtime || "$phase" == smoke || "$phase" == accuracy || "$phase" == benchmark || "$phase" == profile ]]
 stage=${2:?Pass setup or tests}
 [[ "$stage" == setup || "$stage" == tests ]]
 result_dir="$RUNNER_TEMP/minimax-$GITHUB_RUN_ID"
@@ -41,7 +41,7 @@ image=${MINIMAX_IMAGE:-lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14
 image_id=$(docker image inspect "$image" --format '{{.Id}}')
 docker image inspect "$image_id" --format '{{json .RepoDigests}}' > "$result_dir/base-image-digests.json"
 base_image_id="$image_id"
-if [[ "$phase" == runtime || "$phase" == smoke || "$phase" == accuracy ]]; then
+if [[ "$phase" == runtime || "$phase" == smoke || "$phase" == accuracy || "$phase" == benchmark || "$phase" == profile ]]; then
     # Add CPU build headers without replacing the selected ROCm/Torch stack.
     read -r dockerfile_hash _ < <(sha256sum test/ci_system/minimax_amd_runtime.Dockerfile)
     source_image="ts-minimax-source:${base_image_id#sha256:}"
@@ -133,13 +133,13 @@ download_status() {
 environment_dir="$RUNNER_WORKSPACE/.minimax-env-${base_image_id#sha256:}"
 mkdir -p "$environment_dir"
 source_mount=()
-if [[ "$phase" == runtime || "$phase" == smoke || "$phase" == accuracy ]]; then
+if [[ "$phase" == runtime || "$phase" == smoke || "$phase" == accuracy || "$phase" == benchmark || "$phase" == profile ]]; then
     snapshot_dir="$environment_dir/source-$GITHUB_SHA"
     mkdir -p "$snapshot_dir"
     git archive HEAD | tar -xf - -C "$snapshot_dir"
     source_mount=(--mount "type=bind,src=$snapshot_dir,dst=/runtime-src")
 fi
-if [[ "$phase" == smoke || "$phase" == accuracy ]]; then
+if [[ "$phase" == smoke || "$phase" == accuracy || "$phase" == benchmark || "$phase" == profile ]]; then
     source_mount+=(--mount "type=bind,src=$HF_HUB_CACHE,dst=$HF_HUB_CACHE,readonly")
 fi
 groups=()
@@ -189,8 +189,14 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
         ldd "$saver_binary" > /results/memory-saver-libraries.txt
         python -m pip freeze > /results/kernel-packages.txt
         python -m pytest -q test/ci_system/test_minimax_amd_gpu_admission.py
-        if [[ "$BRINGUP_PHASE" == runtime || "$BRINGUP_PHASE" == smoke || "$BRINGUP_PHASE" == accuracy ]]; then
+        if [[ "$BRINGUP_PHASE" == runtime || "$BRINGUP_PHASE" == smoke || "$BRINGUP_PHASE" == accuracy || "$BRINGUP_PHASE" == benchmark || "$BRINGUP_PHASE" == profile ]]; then
             timeout 3000 bash test/ci_system/minimax_amd_install_runtime.sh
+        fi
+        if [[ "$BRINGUP_PHASE" == benchmark ]]; then
+            python3 -m venv /runner-env/evalscope
+            timeout 600 /runner-env/evalscope/bin/python -m pip install "evalscope[perf]==1.15.1"
+            /runner-env/evalscope/bin/python -m pip freeze > /results/client-packages.txt
+            /runner-env/evalscope/bin/evalscope perf --help > /results/client-help.txt
         fi
         if [[ "$BRINGUP_PHASE" == accuracy ]]; then
             timeout 300 python -m pip install pyarrow

@@ -175,13 +175,15 @@ def main() -> None:
             "runtime",
             "smoke",
             "accuracy",
+            "benchmark",
+            "profile",
         ),
         required=True,
     )
     args = parser.parse_args()
     if args.idle_wait_seconds < 0:
         parser.error("--idle-wait-seconds must be nonnegative")
-    if args.phase in ("experts", "smoke", "accuracy"):
+    if args.phase in ("experts", "smoke", "accuracy", "benchmark", "profile"):
         spec = importlib.util.find_spec("aiter")
         if spec is None or spec.origin is None:
             raise RuntimeError("The expert phase requires an installed AITER package")
@@ -201,9 +203,11 @@ def main() -> None:
     eligible = wait_for_devices(
         args.output,
         timeout_seconds=args.idle_wait_seconds,
-        required_devices=8 if args.phase in ("smoke", "accuracy") else 1,
+        required_devices=(
+            8 if args.phase in ("smoke", "accuracy", "benchmark", "profile") else 1
+        ),
     )
-    if args.phase in ("smoke", "accuracy"):
+    if args.phase in ("smoke", "accuracy", "benchmark", "profile"):
         from test.ci_system.minimax_amd_smoke import attention_backend
 
         print(f"Validated attention backend: {attention_backend()}", flush=True)
@@ -212,7 +216,7 @@ def main() -> None:
         if args.phase == "conversion"
         else SUITES
     )
-    if args.phase in ("experts", "smoke", "accuracy"):
+    if args.phase in ("experts", "smoke", "accuracy", "benchmark", "profile"):
         expert_test = "amd/gfx950/ops/moe/test_aiter_minimax_mxfp8.py"
         suites = [
             (
@@ -230,7 +234,7 @@ def main() -> None:
             SUITES[6],
             ("expert-conversion", ["ops/test_nvfp4_to_mxfp8.py"]),
         ]
-    if args.phase in ("runtime", "smoke", "accuracy"):
+    if args.phase in ("runtime", "smoke", "accuracy", "benchmark", "profile"):
         model_suites = [
             (
                 "runtime-model",
@@ -261,7 +265,7 @@ def main() -> None:
     )
     if not all(result["success"] for result in results):
         raise SystemExit(1)
-    if args.phase in ("smoke", "accuracy"):
+    if args.phase in ("smoke", "accuracy", "benchmark", "profile"):
         with (args.output / "smoke.log").open("w") as log:
             subprocess.run(
                 [
@@ -278,7 +282,11 @@ def main() -> None:
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 check=True,
-                timeout=3300 if args.phase == "accuracy" else 1500,
+                timeout=(
+                    6600
+                    if args.phase == "benchmark"
+                    else 3300 if args.phase == "accuracy" else 1500
+                ),
             )
 
 

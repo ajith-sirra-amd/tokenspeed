@@ -111,11 +111,11 @@ def run_smoke(cache: Path, output: Path, *, validation: str) -> None:
         "--moe-backend",
         "aiter_mxfp8",
         "--max-model-len",
-        "4096",
+        "10240" if validation == "benchmark" else "4096",
         "--max-total-tokens",
-        "16384",
+        "655360" if validation == "benchmark" else "16384",
         "--max-num-seqs",
-        "8",
+        "64" if validation == "benchmark" else "8",
         "--chunked-prefill-size",
         "512",
         "--enforce-eager",
@@ -127,12 +127,29 @@ def run_smoke(cache: Path, output: Path, *, validation: str) -> None:
         "--port",
         "8080",
     ]
+    if validation == "benchmark":
+        command.extend(
+            [
+                "--enable-prefix-caching",
+                "--disable-kvstore",
+                "--enable-metrics",
+                "--metrics-port",
+                "8081",
+            ]
+        )
     (output / "server-command.json").write_text(json.dumps(command, indent=2))
     started = time.monotonic()
     base = "http://127.0.0.1:8080"
     with (output / "server.log").open("w") as log:
+        environment = dict(os.environ)
+        if validation == "profile":
+            environment["HSA_TOOLS_DISABLE_REGISTER"] = "0"
         server = subprocess.Popen(
-            command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True
+            command,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            env=environment,
         )
         try:
             deadline = started + 900
@@ -226,6 +243,16 @@ def run_smoke(cache: Path, output: Path, *, validation: str) -> None:
             )
             for result in chat_results:
                 check_chat_answer(result["response"], result["expected"])
+            if validation == "benchmark":
+                from test.ci_system.minimax_amd_benchmark import benchmark_server
+
+                benchmark_server(
+                    base, output, snapshot, hardware=os.environ["MINIMAX_HARDWARE"]
+                )
+            if validation == "profile":
+                from test.ci_system.minimax_amd_profile import profile_server
+
+                profile_server(base, output, hardware=os.environ["MINIMAX_HARDWARE"])
             if validation == "accuracy":
                 evaluation = [
                     sys.executable,
@@ -285,7 +312,11 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--cache-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--validation", choices=("smoke", "accuracy"), required=True)
+    parser.add_argument(
+        "--validation",
+        choices=("smoke", "accuracy", "benchmark", "profile"),
+        required=True,
+    )
     args = parser.parse_args()
     run_smoke(args.cache_dir, args.output, validation=args.validation)
 
