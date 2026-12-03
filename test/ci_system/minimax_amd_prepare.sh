@@ -118,6 +118,8 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
     "${devices[@]}" \
     --mount "type=bind,src=$environment_dir,dst=/runner-env" \
     -e BRINGUP_PHASE="$phase" -e BRINGUP_STAGE="$stage" \
+    -e AITER_JIT_DIR=/runner-env/aiter-jit \
+    -e TORCH_EXTENSIONS_DIR=/runner-env/torch-extensions \
     -e PYTHONPATH=/workspace/tokenspeed-kernel/python:/workspace/tokenspeed-kernel-amd/python \
     --entrypoint bash "$image_id" -ec '
     if [[ "$BRINGUP_STAGE" == setup ]]; then

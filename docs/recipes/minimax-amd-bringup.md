@@ -64,6 +64,8 @@ resumed from cached blobs by the next `prepare` dispatch. GPU validation
 success does not imply the download is complete; serving requires the
 verified `checkpoint.json` report. To stop the download explicitly on the
 runner, use `docker stop ts-minimax-download-ce7f4df87d2e`.
+AITER and Torch extension builds use writable directories in the same
+image-specific environment cache; they do not require a writable image home.
 
 GPU suites run concurrently on gfx950 devices with less than 2 GiB already
 allocated; GPUs with larger existing allocations are left alone. Each suite
