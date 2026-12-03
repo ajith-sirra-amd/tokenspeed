@@ -29,6 +29,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -55,6 +56,47 @@ SUITES = [
     ),
     ("fp8-block", ["ops/test_fp8_quantization_block.py"]),
 ]
+
+
+def wait_for_devices(output: Path, *, timeout_seconds: int) -> list[int]:
+    """Poll existing allocations without stopping or resetting another workload."""
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        devices = []
+        eligible = []
+        for index in range(torch.cuda.device_count()):
+            properties = torch.cuda.get_device_properties(index)
+            free, total = torch.cuda.mem_get_info(index)
+            devices.append(
+                {
+                    "index": index,
+                    "name": properties.name,
+                    "arch": properties.gcnArchName,
+                    "free_bytes": free,
+                    "total_bytes": total,
+                }
+            )
+            if (
+                properties.gcnArchName.startswith("gfx950")
+                and total - free < 2 * 1024**3
+            ):
+                eligible.append(index)
+        output.joinpath("gpu-inventory.json").write_text(
+            json.dumps(devices, indent=2) + "\n"
+        )
+        record = {"time": time.time(), "devices": devices, "eligible": eligible}
+        with output.joinpath("gpu-availability.jsonl").open("a") as log:
+            log.write(json.dumps(record) + "\n")
+        print(json.dumps(record), flush=True)
+        if eligible:
+            return eligible
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(
+                "No idle gfx950 GPU became available before the wait deadline"
+            )
+        print(f"Waiting for a free gfx950 GPU; {remaining:.0f}s remain", flush=True)
+        time.sleep(min(120, remaining))
 
 
 def run_lane(device: int, suites: list, output: Path) -> list[dict]:
@@ -117,12 +159,15 @@ def run_lane(device: int, suites: list, output: Path) -> list[dict]:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--idle-wait-seconds", type=int, required=True)
     parser.add_argument(
         "--phase",
         choices=("prepare", "kernels", "conversion", "experts", "runtime"),
         required=True,
     )
     args = parser.parse_args()
+    if args.idle_wait_seconds < 0:
+        parser.error("--idle-wait-seconds must be nonnegative")
     if args.phase == "experts":
         spec = importlib.util.find_spec("aiter")
         if spec is None or spec.origin is None:
@@ -140,28 +185,7 @@ def main() -> None:
             )
     if not torch.version.hip or not torch.cuda.is_available():
         raise RuntimeError("ROCm PyTorch with visible AMD GPUs is required")
-    devices = []
-    eligible = []
-    for index in range(torch.cuda.device_count()):
-        properties = torch.cuda.get_device_properties(index)
-        free, total = torch.cuda.mem_get_info(index)
-        record = {
-            "index": index,
-            "name": properties.name,
-            "arch": properties.gcnArchName,
-            "free_bytes": free,
-            "total_bytes": total,
-        }
-        devices.append(record)
-        # Leave GPUs with existing allocations alone; do not stop other jobs.
-        if properties.gcnArchName.startswith("gfx950") and total - free < 2 * 1024**3:
-            eligible.append(index)
-    args.output.joinpath("gpu-inventory.json").write_text(
-        json.dumps(devices, indent=2) + "\n"
-    )
-    print(json.dumps({"devices": devices, "eligible": eligible}), flush=True)
-    if not eligible:
-        raise RuntimeError("No idle gfx950 GPU available for validation")
+    eligible = wait_for_devices(args.output, timeout_seconds=args.idle_wait_seconds)
     suites = (
         [("expert-conversion", ["ops/test_nvfp4_to_mxfp8.py"])]
         if args.phase == "conversion"

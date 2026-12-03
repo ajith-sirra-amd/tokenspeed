@@ -90,8 +90,12 @@ base image and reuses that base's Python/compiler caches; inference containers
 still run as the runner UID. Both base and resulting image IDs are recorded.
 
 GPU suites run concurrently on gfx950 devices with less than 2 GiB already
-allocated; GPUs with larger existing allocations are left alone. Each suite
-must execute at least one passing test, and any failing suite fails the phase.
+allocated; GPUs with larger existing allocations are left alone. The phase
+waits up to 15 minutes for availability, polling allocations every 120 seconds
+when all devices are occupied. The wait retains the same 2 GiB admission limit;
+it never stops another workload. Availability snapshots are saved in artifacts.
+Each suite must execute at least one passing test, and any failing suite fails
+the phase.
 The runner logs a heartbeat every 120 seconds during download and validation.
 Dependency setup and GPU validation appear as separate workflow steps. Package
 installation has a 20-minute limit; each GPU suite has a 30-minute limit.

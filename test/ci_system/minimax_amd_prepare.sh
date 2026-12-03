@@ -173,12 +173,13 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
         saver_binary=$(python -c "from torch_memory_saver.utils import get_binary_path_from_package; print(get_binary_path_from_package(\"torch_memory_saver_hook_mode_preload\"))")
         ldd "$saver_binary" > /results/memory-saver-libraries.txt
         python -m pip freeze > /results/kernel-packages.txt
+        python -m pytest -q test/ci_system/test_minimax_amd_gpu_admission.py
         if [[ "$BRINGUP_PHASE" == runtime ]]; then
             timeout 3000 bash test/ci_system/minimax_amd_install_runtime.sh
         fi
         exit 0
     fi
-    python test/ci_system/minimax_amd_gpu_tests.py --output /results --phase "$BRINGUP_PHASE"
+    python test/ci_system/minimax_amd_gpu_tests.py --output /results --phase "$BRINGUP_PHASE" --idle-wait-seconds 900
 ' > "$log_file" 2>&1 &
 kernel_pid=$!
 
