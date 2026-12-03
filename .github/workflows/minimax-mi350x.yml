@@ -1,5 +1,5 @@
 name: MiniMax TokenSpeed AMD bring-up
-run-name: MiniMax 3.1 | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | ${{ inputs.phase == 'benchmark' && format('TP8 8K-1K C{0} {1}', inputs.benchmark_concurrencies, inputs.execution_mode) || fromJSON('{"inventory":"GPU check","prepare":"Setup","kernels":"Kernel tests","conversion":"Weight conversion","stack":"Stack check","experts":"Expert tests","runtime":"Runtime build","smoke":"Chat check","accuracy":"Accuracy","profile":"Profile"}')[inputs.phase || 'inventory'] }}
+run-name: MiniMax 3.1 | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | ${{ inputs.phase == 'benchmark' && format('TP8 8K-1K C{0} {1}', inputs.benchmark_concurrencies, inputs.execution_mode) || fromJSON('{"inventory":"GPU check","prepare":"Setup","kernels":"Kernel tests","conversion":"Weight conversion","stack":"Stack check","experts":"Expert tests","runtime":"Runtime build","smoke":"Chat check","accuracy":"Accuracy","profile":"Profile","profiler_probe":"Profiler probe"}')[inputs.phase || 'inventory'] }}
 
 on:
   workflow_dispatch:
@@ -25,7 +25,7 @@ on:
         required: true
         default: prepare
         type: choice
-        options: [inventory, prepare, kernels, conversion, stack, experts, runtime, smoke, accuracy, benchmark, profile]
+        options: [inventory, prepare, kernels, conversion, stack, experts, runtime, smoke, accuracy, benchmark, profile, profiler_probe]
       image:
         description: Image reference for validation (pulled if absent; use a digest to pin)
         required: true
@@ -52,6 +52,7 @@ concurrency:
 
 jobs:
   inventory:
+    if: inputs.phase != 'profiler_probe'
     name: MiniMax ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} / ${{ inputs.phase || 'inventory' }}
     runs-on:
       - self-hosted
@@ -135,3 +136,48 @@ jobs:
           if docker container inspect "$container" >/dev/null 2>&1; then
             docker rm --force "$container"
           fi
+  profiler-probe:
+    if: inputs.phase == 'profiler_probe'
+    name: MiniMax ROCm profiler probe
+    runs-on: [self-hosted, linux, x64, '${{ inputs.runner_label }}']
+    timeout-minutes: 10
+    env:
+      MINIMAX_IMAGE: ${{ inputs.image }}
+      EXPECTED_RUNNER: tokenspeed-${{ inputs.runner_label }}-01
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check GPU tracing with a small matrix workload
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_NAME" == "$EXPECTED_RUNNER" ]]
+          result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID"
+          mkdir -p "$result_dir"
+          container="ts-minimax-profiler-probe-$GITHUB_RUN_ID"
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          groups=()
+          for device in /dev/kfd /dev/dri/renderD*; do
+            groups+=(--group-add "$(stat -c %g "$device")")
+          done
+          docker run --rm --name "$container" --user "$(id -u):$(id -g)" \
+            "${groups[@]}" --device /dev/kfd --device /dev/dri --shm-size 1g \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/test/ci_system/minimax_amd_profiler_probe.py,dst=/probe.py,readonly" \
+            --mount "type=bind,src=$result_dir,dst=/results" \
+            --env HSA_TOOLS_DISABLE_REGISTER=0 --env PYTHONUNBUFFERED=1 \
+            --entrypoint bash "$MINIMAX_IMAGE" -ec '
+              for all_threads in 0 1; do
+                python3 /probe.py --output /results --all-threads "$all_threads" --registration ts
+                ROCPROFILER_REGISTER_ENABLED=1 python3 /probe.py --output /results --all-threads "$all_threads" --registration enabled
+              done
+            '
+      - name: Save profiler probe evidence
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: minimax-${{ inputs.runner_label }}-profiler-probe-${{ github.run_id }}
+          path: ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}
+          if-no-files-found: error
+          retention-days: 7

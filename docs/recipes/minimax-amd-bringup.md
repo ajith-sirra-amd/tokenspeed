@@ -342,3 +342,10 @@ appear as `MINIMAX_REPORT` records in job logs; an upload failure does not
 turn a passed GPU test into a failed test, and never overrides a failed
 correctness or profiling step. Inventory-only runs may be archived locally
 and deleted from Actions after their measurements have been consumed.
+
+The `profiler_probe` phase reserves the host but runs only small matrix
+operations on GPU 0, without model weights. It compares ordinary profiling
+with `profile_all_threads=True`, with and without explicit ROCprofiler
+registration. It records actual GPU-event counts, profiler library paths,
+and supported activities so a broken collector is diagnosed before another
+full model profile. It refuses any GPU with 2 GiB already allocated.
