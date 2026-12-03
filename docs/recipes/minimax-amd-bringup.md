@@ -46,6 +46,9 @@ The `MiniMax TokenSpeed MI350X bring-up` workflow has explicit phases:
 - `experts`: test the experimental AITER expert adapter explicitly. It requires
   an image containing a compatible AITER/FlyDSL stack. It is not yet part of
   normal model backend discovery.
+- `runtime`: build and install TokenSpeed and its native engine from the
+  dispatched source commit in the selected AITER image, then check the CLI and
+  MiniMax model import. It does not launch a model or allocate GPUs.
 
 Dispatch `prepare` on branch `minimax-mi350x`. The optional image input selects
 an existing local image; the workflow never silently pulls another stack. The preparation script resolves
@@ -66,6 +69,10 @@ verified `checkpoint.json` report. To stop the download explicitly on the
 runner, use `docker stop ts-minimax-download-ce7f4df87d2e`.
 AITER and Torch extension builds use writable directories in the same
 image-specific environment cache; they do not require a writable image home.
+Runtime installation uses a writable source archive named for the commit,
+caches native builds in the image-specific environment, and constrains Torch,
+AITER and FlyDSL to the image's installed versions. A CLI/import pass does not
+establish generation correctness. Runtime setup has a 50-minute build limit.
 
 GPU suites run concurrently on gfx950 devices with less than 2 GiB already
 allocated; GPUs with larger existing allocations are left alone. Each suite

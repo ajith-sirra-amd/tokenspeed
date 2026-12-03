@@ -9,7 +9,7 @@ on:
         required: true
         default: prepare
         type: choice
-        options: [inventory, prepare, kernels, conversion, stack, experts]
+        options: [inventory, prepare, kernels, conversion, stack, experts, runtime]
       image:
         description: Existing local image for kernel validation
         required: true
@@ -27,7 +27,7 @@ jobs:
   inventory:
     name: MiniMax MI350X / ${{ inputs.phase || 'inventory' }}
     runs-on: [self-hosted, linux, x64, mi350x]
-    timeout-minutes: 75
+    timeout-minutes: 90
     env:
       HF_HUB_CACHE: /data/ajith/models
     steps:
@@ -49,14 +49,14 @@ jobs:
           if-no-files-found: error
       - name: Prepare Python dependencies and image stack
         if: inputs.phase != '' && inputs.phase != 'inventory'
-        timeout-minutes: 25
+        timeout-minutes: ${{ inputs.phase == 'runtime' && 60 || 25 }}
         env:
           BRINGUP_PHASE: ${{ inputs.phase }}
           MINIMAX_IMAGE: ${{ inputs.image }}
         run: |
           bash test/ci_system/minimax_amd_prepare.sh "$BRINGUP_PHASE" setup
       - name: Validate MiniMax GPU kernels
-        if: inputs.phase != '' && inputs.phase != 'inventory' && inputs.phase != 'stack'
+        if: inputs.phase != '' && inputs.phase != 'inventory' && inputs.phase != 'stack' && inputs.phase != 'runtime'
         timeout-minutes: 35
         env:
           BRINGUP_PHASE: ${{ inputs.phase }}

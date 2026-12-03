@@ -22,8 +22,8 @@
 
 # The CPU-only download survives GPU jobs, which publish results promptly.
 set -euo pipefail
-phase=${1:?Pass prepare, kernels, conversion, stack, or experts}
-[[ "$phase" == prepare || "$phase" == kernels || "$phase" == conversion || "$phase" == stack || "$phase" == experts ]]
+phase=${1:?Pass prepare, kernels, conversion, stack, experts, or runtime}
+[[ "$phase" == prepare || "$phase" == kernels || "$phase" == conversion || "$phase" == stack || "$phase" == experts || "$phase" == runtime ]]
 stage=${2:?Pass setup or tests}
 [[ "$stage" == setup || "$stage" == tests ]]
 result_dir="$RUNNER_TEMP/minimax-$GITHUB_RUN_ID"
@@ -105,6 +105,13 @@ download_status() {
 
 environment_dir="$RUNNER_WORKSPACE/.minimax-env-${image_id#sha256:}"
 mkdir -p "$environment_dir"
+source_mount=()
+if [[ "$phase" == runtime ]]; then
+    snapshot_dir="$environment_dir/source-$GITHUB_SHA"
+    mkdir -p "$snapshot_dir"
+    git archive HEAD | tar -xf - -C "$snapshot_dir"
+    source_mount=(--mount "type=bind,src=$snapshot_dir,dst=/runtime-src")
+fi
 groups=()
 devices=()
 if [[ "$stage" == tests ]]; then
@@ -115,9 +122,9 @@ if [[ "$stage" == tests ]]; then
 fi
 log_file="$result_dir/$stage.log"
 docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
-    "${devices[@]}" \
+    "${devices[@]}" "${source_mount[@]}" \
     --mount "type=bind,src=$environment_dir,dst=/runner-env" \
-    -e BRINGUP_PHASE="$phase" -e BRINGUP_STAGE="$stage" \
+    -e BRINGUP_PHASE="$phase" -e BRINGUP_STAGE="$stage" -e GITHUB_SHA \
     -e AITER_JIT_DIR=/runner-env/aiter-jit \
     -e AITER_ROOT_DIR=/runner-env/aiter-cpp \
     -e TORCH_EXTENSIONS_DIR=/runner-env/torch-extensions \
@@ -147,6 +154,9 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
         saver_binary=$(python -c "from torch_memory_saver.utils import get_binary_path_from_package; print(get_binary_path_from_package(\"torch_memory_saver_hook_mode_preload\"))")
         ldd "$saver_binary" > /results/memory-saver-libraries.txt
         python -m pip freeze > /results/kernel-packages.txt
+        if [[ "$BRINGUP_PHASE" == runtime ]]; then
+            timeout 3000 bash test/ci_system/minimax_amd_install_runtime.sh
+        fi
         exit 0
     fi
     python test/ci_system/minimax_amd_gpu_tests.py --output /results --phase "$BRINGUP_PHASE"
