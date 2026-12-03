@@ -132,6 +132,7 @@ def main() -> None:
             "fused_moe.py",
             "ops/shuffle.py",
             "ops/flydsl/moe_common.py",
+            "ops/flydsl/moe_kernels.py",
         ):
             shutil.copyfile(
                 package / relative,

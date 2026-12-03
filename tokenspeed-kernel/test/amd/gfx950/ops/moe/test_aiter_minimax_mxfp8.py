@@ -192,6 +192,7 @@ def test_experts_match_mxfp8_reference(
     # that would admit a dropped projection or wrong global scale.
     error = (actual.float() - expected.float()).square().mean().sqrt()
     magnitude = expected.float().square().mean().sqrt()
+    print(f"Expert reference normalized RMS error: {(error / magnitude).item():.8f}")
     assert (error / magnitude).item() < 0.035
     torch.cuda.synchronize()
     graph = torch.cuda.CUDAGraph()
