@@ -155,6 +155,12 @@ jobs:
           [[ "$RUNNER_NAME" == "$EXPECTED_RUNNER" ]]
           result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID"
           mkdir -p "$result_dir"
+          base_image_id=$(docker image inspect "$MINIMAX_IMAGE" --format '{{.Id}}')
+          read -r dockerfile_hash _ < <(sha256sum test/ci_system/minimax_amd_runtime.Dockerfile)
+          runtime_image="ts-minimax-runtime-base:${base_image_id#sha256:}-${dockerfile_hash:0:12}"
+          environment_dir="$RUNNER_WORKSPACE/.minimax-env-${base_image_id#sha256:}"
+          [[ -x "$environment_dir/kernel/bin/python" ]]
+          docker image inspect "$runtime_image" >/dev/null
           container="ts-minimax-profiler-probe-$GITHUB_RUN_ID"
           trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
           groups=()
@@ -164,14 +170,18 @@ jobs:
           docker run --rm --name "$container" --user "$(id -u):$(id -g)" \
             "${groups[@]}" --device /dev/kfd --device /dev/dri --shm-size 1g \
             --mount "type=bind,src=$GITHUB_WORKSPACE/test/ci_system/minimax_amd_profiler_probe.py,dst=/probe.py,readonly" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/runtime-src,readonly" \
+            --mount "type=bind,src=$environment_dir,dst=/runner-env" \
             --mount "type=bind,src=$result_dir,dst=/results" \
             --env HSA_TOOLS_DISABLE_REGISTER=0 --env PYTHONUNBUFFERED=1 \
-            --entrypoint bash "$MINIMAX_IMAGE" -ec '
-              for all_threads in 0 1; do
-                for with_stack in 0 1; do
-                  python3 /probe.py --output /results --all-threads "$all_threads" --registration ts --profile-thread main --initialize-on-main 0 --with-stack "$with_stack"
-                  python3 /probe.py --output /results --all-threads "$all_threads" --registration ts --profile-thread worker --initialize-on-main 0 --with-stack "$with_stack"
-                  python3 /probe.py --output /results --all-threads "$all_threads" --registration ts --profile-thread worker --initialize-on-main 1 --with-stack "$with_stack"
+            --env PYTHONPATH=/runtime-src/python:/runtime-src/tokenspeed-kernel/python:/runtime-src/tokenspeed-kernel-amd/python \
+            --env XDG_CACHE_HOME=/tmp/xdg-cache --env TRITON_CACHE_DIR=/runner-env/triton-cache \
+            --env AITER_JIT_DIR=/runner-env/aiter-jit --env AITER_ROOT_DIR=/runner-env/aiter-cpp \
+            --entrypoint bash "$runtime_image" -ec '
+              source /runner-env/kernel/bin/activate
+              for runtime_import in none tokenspeed_kernel._triton tokenspeed.runtime.engine.profiler tokenspeed.runtime.engine.rust_host; do
+                for profile_thread in main worker; do
+                  python /probe.py --output /results --all-threads 1 --registration ts --profile-thread "$profile_thread" --initialize-on-main 0 --with-stack 0 --runtime-import "$runtime_import"
                 done
               done
             '

@@ -354,3 +354,12 @@ GPU counts. Probe success means the experiments completed, not that every
 variant captured GPU events. It records profiler library paths,
 and supported activities so a broken collector is diagnosed before another
 full model profile. It refuses any GPU with 2 GiB already allocated.
+The current probe matrix reuses the prepared TokenSpeed Python environment
+and adds its Triton, profiler, and engine imports incrementally, comparing
+main-thread and worker-thread capture with shape recording enabled.
+
+The profile summarizer preserves original traces. If this ROCm image exports
+unescaped JSON inside a `tokenspeed.forward.v1` annotation, it validates the
+embedded metadata and writes a repaired copy under `traces/repaired/`.
+Reports list repair counts. Unrelated corruption and captures without actual
+GPU kernels still fail validation.

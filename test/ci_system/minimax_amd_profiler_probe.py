@@ -21,6 +21,7 @@
 """Probe ROCm GPU tracing from a forward thread without loading a model."""
 
 import argparse
+import importlib
 import json
 import os
 import threading
@@ -39,8 +40,20 @@ def main():
     parser.add_argument("--profile-thread", choices=("main", "worker"), required=True)
     parser.add_argument("--initialize-on-main", type=int, choices=(0, 1), required=True)
     parser.add_argument("--with-stack", type=int, choices=(0, 1), required=True)
+    parser.add_argument(
+        "--runtime-import",
+        choices=(
+            "none",
+            "tokenspeed_kernel._triton",
+            "tokenspeed.runtime.engine.profiler",
+            "tokenspeed.runtime.engine.rust_host",
+        ),
+        required=True,
+    )
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
+    if args.runtime_import != "none":
+        importlib.import_module(args.runtime_import)
     if torch.cuda.device_count() != 8:
         raise RuntimeError("Expected the reserved eight-GPU host")
     for rank in range(8):
@@ -55,6 +68,7 @@ def main():
         "profile_thread": args.profile_thread,
         "initialize_on_main": bool(args.initialize_on_main),
         "with_stack": bool(args.with_stack),
+        "runtime_import": args.runtime_import,
         "main_thread": threading.get_ident(),
         "environment": {
             key: os.environ.get(key)
@@ -92,6 +106,7 @@ def main():
                 torch.profiler.ProfilerActivity.CUDA,
             ],
             with_stack=bool(args.with_stack),
+            record_shapes=True,
             **options,
         ) as profiler:
             work()
@@ -111,6 +126,7 @@ def main():
     prefix = (
         f"{args.registration}-allthreads{args.all_threads}-{args.profile_thread}"
         f"-init{args.initialize_on_main}-stack{args.with_stack}"
+        f"-{args.runtime_import}"
     )
     # The event API gives independent evidence when the Chrome exporter emits
     # invalid JSON for annotations containing quotes. Preserve the raw trace.

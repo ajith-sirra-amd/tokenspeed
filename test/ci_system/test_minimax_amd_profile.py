@@ -25,7 +25,7 @@ import json
 from pathlib import Path
 
 import pytest
-from minimax_amd_profile import check_profile_started, summarize_kernels
+from minimax_amd_profile import check_profile_started, read_trace, summarize_kernels
 
 
 def test_profile_start_accepts_the_gateway_engine_acknowledgement():
@@ -97,6 +97,51 @@ def test_cpu_only_capture_is_rejected(tmp_path):
     path = trace(tmp_path, 0, [event("aten::mm", "cpu_op", 1000)])
     with pytest.raises(ValueError, match="No GPU kernel events"):
         summarize_kernels([path], expected_ranks=1, expected_stages=("",))
+
+
+def broken_annotation_trace(root: Path, extra_event: dict) -> Path:
+    path = root / "minimax-TP0.trace.json.gz"
+    raw = (
+        '{"traceEvents":[{\n'
+        '"name": "tokenspeed.forward.v1:{"mode":"DECODE"}",\n'
+        '"cat":"user_annotation","ph":"X","dur":10000},'
+        + json.dumps(extra_event)
+        + "]}"
+    )
+    with gzip.open(path, "wt") as file:
+        file.write(raw)
+    return path
+
+
+def test_annotation_repair_preserves_raw_trace_and_kernel_measurements(tmp_path):
+    path = broken_annotation_trace(tmp_path, event("gemm", "kernel", 1000))
+    original = path.read_bytes()
+    events, count = read_trace(path)
+    assert count == 1
+    assert events[0]["name"] == 'tokenspeed.forward.v1:{"mode":"DECODE"}'
+    assert path.read_bytes() == original
+    with gzip.open(path.parent / "repaired" / path.name, "rt") as file:
+        assert json.load(file)["traceEvents"] == events
+    summary = summarize_kernels([path], expected_ranks=1, expected_stages=("",))
+    assert summary["total_kernel_ms"] == 1
+    assert summary["repaired_annotation_counts"] == {path.name: 1}
+
+
+def test_annotation_repair_does_not_accept_cpu_only_trace(tmp_path):
+    path = broken_annotation_trace(tmp_path, event("aten::mm", "cpu_op", 1000))
+    with pytest.raises(ValueError, match="No GPU kernel events"):
+        summarize_kernels([path], expected_ranks=1, expected_stages=("",))
+
+
+def test_unrelated_trace_corruption_is_not_repaired(tmp_path):
+    path = broken_annotation_trace(tmp_path, event("gemm", "kernel", 1000))
+    with gzip.open(path, "rt") as file:
+        raw = file.read()
+    with gzip.open(path, "wt") as file:
+        file.write(raw[:-1])
+    with pytest.raises(json.JSONDecodeError):
+        read_trace(path)
+    assert not (path.parent / "repaired").exists()
 
 
 def test_missing_rank_is_rejected(tmp_path):

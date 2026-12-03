@@ -43,19 +43,53 @@ def check_profile_started(response: dict) -> None:
         raise RuntimeError(f"Profiler did not start on the TP8 engine: {response}")
 
 
+def read_trace(path: Path) -> tuple[list[dict], int]:
+    """Read events, repairing only ROCm's unescaped forward annotation in a copy."""
+    with gzip.open(path, "rt") as source:
+        raw = source.read()
+    try:
+        return json.loads(raw)["traceEvents"], 0
+    except json.JSONDecodeError:
+        # This image's Kineto exporter writes embedded metadata quotes without
+        # escaping them. Validate that metadata before changing its JSON string.
+        pattern = re.compile(
+            r'^(\s*"name": )"(tokenspeed\.forward\.v1:.*)",$', re.MULTILINE
+        )
+
+        def escape_annotation(match: re.Match) -> str:
+            metadata = json.loads(match[2].removeprefix("tokenspeed.forward.v1:"))
+            if not isinstance(metadata, dict):
+                raise ValueError("Forward annotation metadata must be an object")
+            return f"{match[1]}{json.dumps(match[2])},"
+
+        repaired, count = pattern.subn(escape_annotation, raw)
+        if not count:
+            raise
+        # Unrelated corruption still fails; never reinterpret CPU spans as GPU
+        # kernels or manufacture missing trace events.
+        events = json.loads(repaired)["traceEvents"]
+        destination = path.parent / "repaired" / path.name
+        destination.parent.mkdir(exist_ok=True)
+        with gzip.open(destination, "wt") as sink:
+            sink.write(repaired)
+        return events, count
+
+
 def summarize_kernels(
     paths: list[Path], *, expected_ranks: int, expected_stages: tuple[str, ...]
 ) -> dict:
     """Sum device kernel durations across ranks, excluding CPU and copy events."""
     totals = defaultdict(lambda: {"calls": 0, "total_us": 0.0})
     captures = set()
+    repaired_traces = {}
     for path in paths:
         match = re.search(r"-TP(\d+)(?:-(EXTEND|DECODE))?\.trace\.json\.gz$", path.name)
         if match is None or (int(match[1]), match[2] or "") in captures:
             raise ValueError(f"Unexpected or duplicate TP trace: {path}")
         captures.add((int(match[1]), match[2] or ""))
-        with gzip.open(path, "rt") as source:
-            events = json.load(source)["traceEvents"]
+        events, repaired_annotations = read_trace(path)
+        if repaired_annotations:
+            repaired_traces[path.name] = repaired_annotations
         kernels = [
             e
             for e in events
@@ -91,6 +125,7 @@ def summarize_kernels(
         "scope": "Summed GPU kernel durations across TP ranks; not wall time.",
         "tp_ranks": sorted({rank for rank, _ in captures}),
         "stages": list(expected_stages),
+        "repaired_annotation_counts": repaired_traces,
         "total_kernel_ms": total / 1000,
         "top_10": rows[:10],
         "all_kernels": rows,
