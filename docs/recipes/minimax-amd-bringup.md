@@ -9,7 +9,7 @@ validation remain pending. MI355X validation is separate.
 - MI350X runner: `tokenspeed-mi350x-01`, custom label `mi350x`, model cache
   `/data/ajith/models`.
 - MI355X runner: `tokenspeed-mi355x-01`, custom label `mi355x`, model mount
-  `/share_nfs/models`. Locate or download the pinned checkpoint before serving.
+  `/share_nfs/models`. Verify the selected checkpoint before serving.
 - Report measurements with the actual GPU type; the two machines have separate
   workflow concurrency groups.
 - Branch: `minimax-mi350x`.
@@ -85,6 +85,16 @@ immediate entry names without following unrelated restricted symlinks, and
 records discovered MiniMax checkpoints. Each GPU type has
 its own concurrency group and artifact names, so the two machines can validate
 in parallel. Server settings and the selected image are shared.
+
+For an existing model directory, set `model_path` to its absolute path under
+the mounted cache. On the MI355X runner, the discovered path is
+`/share_nfs/models/MiniMaxAI/MiniMax-M3.1-Flash`. This path bypasses HF cache
+layout assumptions and is mounted read-only for serving. Verification still
+requires target and DSpark metadata and every indexed shard to be nonempty.
+It records the configuration hash and weight sizes, and leaves the revision
+unset because a flat directory does not establish a Hub revision. Its observed
+configuration hash matches the pinned MI350X checkpoint; weight content hashes
+have not been compared.
 
 Dispatch `prepare` on branch `minimax-mi350x`. The image input selects the
 container stack. If the reference is absent locally, setup pulls that exact

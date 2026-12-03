@@ -155,6 +155,7 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
     "${devices[@]}" "${source_mount[@]}" \
     --mount "type=bind,src=$environment_dir,dst=/runner-env" \
     -e BRINGUP_PHASE="$phase" -e BRINGUP_STAGE="$stage" -e GITHUB_SHA -e HF_HUB_CACHE \
+    -e MINIMAX_MODEL_PATH -e MINIMAX_HARDWARE \
     -e AITER_JIT_DIR=/runner-env/aiter-jit \
     -e AITER_ROOT_DIR=/runner-env/aiter-cpp \
     -e FLYDSL_RUNTIME_CACHE_DIR=/runner-env/flydsl-cache \

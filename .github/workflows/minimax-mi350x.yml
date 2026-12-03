@@ -15,6 +15,11 @@ on:
         required: false
         default: ''
         type: string
+      model_path:
+        description: Existing model directory under the host mount (empty uses pinned HF snapshot)
+        required: false
+        default: ''
+        type: string
       phase:
         description: Bring-up phase
         required: true
@@ -47,6 +52,7 @@ jobs:
       HF_HUB_CACHE: ${{ inputs.model_cache || (inputs.runner_label == 'mi355x' && '/share_nfs/models' || '/data/ajith/models') }}
       MINIMAX_HARDWARE: ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }}
       MINIMAX_RUNNER_LABEL: ${{ inputs.runner_label || 'mi350x' }}
+      MINIMAX_MODEL_PATH: ${{ inputs.model_path }}
     steps:
       - uses: actions/checkout@v4
         with:

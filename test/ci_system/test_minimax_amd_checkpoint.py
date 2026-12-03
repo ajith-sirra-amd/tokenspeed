@@ -43,7 +43,9 @@ class CheckpointReadinessTest(unittest.TestCase):
 
     def test_target_and_draft_shards_counted(self):
         with tempfile.TemporaryDirectory() as root:
-            result = verify_snapshot(self.make_snapshot(Path(root)))
+            result = verify_snapshot(
+                self.make_snapshot(Path(root)), expected_revision=REVISION
+            )
         self.assertEqual(result["shards"], 2)
         self.assertEqual(result["weight_bytes"], 34)
 
@@ -52,18 +54,33 @@ class CheckpointReadinessTest(unittest.TestCase):
             snapshot = self.make_snapshot(Path(root))
             (snapshot / "dspark/model.safetensors").unlink()
             with self.assertRaisesRegex(ValueError, "Missing or empty"):
-                verify_snapshot(snapshot)
+                verify_snapshot(snapshot, expected_revision=REVISION)
 
     def test_empty_target_shard_rejected(self):
         with tempfile.TemporaryDirectory() as root:
             snapshot = self.make_snapshot(Path(root))
             (snapshot / "model.safetensors").write_bytes(b"")
             with self.assertRaisesRegex(ValueError, "Missing or empty"):
-                verify_snapshot(snapshot)
+                verify_snapshot(snapshot, expected_revision=REVISION)
 
     def test_wrong_revision_rejected(self):
         with self.assertRaisesRegex(ValueError, "Unexpected snapshot revision"):
-            verify_snapshot(Path("different-revision"))
+            verify_snapshot(Path("different-revision"), expected_revision=REVISION)
+
+    def test_mounted_directory_records_no_unverified_revision(self):
+        with tempfile.TemporaryDirectory() as root:
+            snapshot = self.make_snapshot(Path(root))
+            mounted = snapshot.rename(Path(root) / "MiniMax-M3.1-Flash")
+            result = verify_snapshot(mounted, expected_revision=None)
+            self.assertIsNone(result["revision"])
+            self.assertEqual(result["shards"], 2)
+            self.assertEqual(
+                result["config_sha256"],
+                "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+            )
+            (mounted / "dspark/model.safetensors").unlink()
+            with self.assertRaisesRegex(ValueError, "Missing or empty"):
+                verify_snapshot(mounted, expected_revision=None)
 
 
 if __name__ == "__main__":

@@ -84,8 +84,15 @@ def check_chat_answer(response: dict, expected: str) -> str:
 
 
 def run_smoke(cache: Path, output: Path, *, validation: str) -> None:
-    snapshot = cache / f"models--{MODEL.replace('/', '--')}" / "snapshots" / REVISION
-    checkpoint = verify_snapshot(snapshot)
+    mounted_model = os.environ.get("MINIMAX_MODEL_PATH")
+    snapshot = (
+        Path(mounted_model)
+        if mounted_model
+        else cache / f"models--{MODEL.replace('/', '--')}" / "snapshots" / REVISION
+    )
+    checkpoint = verify_snapshot(
+        snapshot, expected_revision=None if mounted_model else REVISION
+    )
     (output / "smoke-checkpoint.json").write_text(json.dumps(checkpoint, indent=2))
     command = [
         "ts",
@@ -228,7 +235,7 @@ def run_smoke(cache: Path, output: Path, *, validation: str) -> None:
                     "--model",
                     "minimax-m3.1-flash",
                     "--config",
-                    "minimax-mi350x-target-bf16kv-eager",
+                    f"minimax-{os.environ['MINIMAX_HARDWARE'].lower()}-target-bf16kv-eager",
                     "--num-prompts",
                     "32",
                     "--concurrency",

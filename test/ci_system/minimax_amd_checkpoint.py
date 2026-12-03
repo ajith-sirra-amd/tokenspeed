@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.metadata
 import json
 import site
@@ -33,9 +34,9 @@ MODEL = "MiniMaxAI/MiniMax-M3.1-Flash"
 REVISION = "ce7f4df87d2e05262f5775f373dac4772f134041"
 
 
-def verify_snapshot(snapshot: Path) -> dict:
+def verify_snapshot(snapshot: Path, *, expected_revision: str | None) -> dict:
     """Verify target and DSpark indices resolve to nonempty weight shards."""
-    if snapshot.name != REVISION:
+    if expected_revision is not None and snapshot.name != expected_revision:
         raise ValueError(f"Unexpected snapshot revision: {snapshot}")
     for relative in ("config.json", "dspark/config.json"):
         json.loads((snapshot / relative).read_text())
@@ -51,7 +52,10 @@ def verify_snapshot(snapshot: Path) -> dict:
             shards.add(shard)
     return {
         "model": MODEL,
-        "revision": REVISION,
+        "revision": expected_revision,
+        "config_sha256": hashlib.sha256(
+            (snapshot / "config.json").read_bytes()
+        ).hexdigest(),
         "snapshot": str(snapshot),
         "indices": [str(p.relative_to(snapshot)) for p in indices],
         "shards": len(shards),
@@ -94,7 +98,7 @@ def main() -> None:
         snapshot = Path(
             snapshot_download(MODEL, revision=REVISION, cache_dir=args.cache_dir)
         )
-        result = verify_snapshot(snapshot)
+        result = verify_snapshot(snapshot, expected_revision=REVISION)
     args.output.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result, indent=2), flush=True)
 
