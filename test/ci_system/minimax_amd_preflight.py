@@ -115,6 +115,9 @@ def main() -> None:
         "checks": [
             command_output(command)
             for command in (
+                ["id"],
+                ["stat", "-c", "%U:%G %a %n", str(cache)],
+                ["getfacl", "-cp", str(cache)],
                 [
                     "rocm-smi",
                     "--showproductname",
