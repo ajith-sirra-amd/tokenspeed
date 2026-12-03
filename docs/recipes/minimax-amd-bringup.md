@@ -69,6 +69,13 @@ GPU suites run concurrently on gfx950 devices with less than 2 GiB already
 allocated; GPUs with larger existing allocations are left alone. Each suite
 must execute at least one passing test, and any failing suite fails the phase.
 The runner logs a heartbeat every 120 seconds during download and validation.
+Dependency setup and GPU validation appear as separate workflow steps. Package
+installation has a 20-minute limit; each GPU suite has a 30-minute limit.
+Validation heartbeats include individual suite progress and GPU utilization.
+The bring-up environment builds `torch_memory_saver==0.0.10` from source with
+`TMS_PLATFORM=hip`: the PyPI wheels target CUDA, and the previous 0.0.9.post1
+Python loader does not resolve ROCm libraries. This dependency change remains
+local to bring-up until release/resume is validated on the runner.
 Artifacts include package versions, GPU inventory, individual test logs and
 JUnit reports. Checkpoint verification checks configuration and indexed shard
 presence and size; it does not hash weight contents. These checks are building
@@ -130,6 +137,15 @@ The target and DSpark indices reference 49 present, nonempty shards totaling
 Python environment did not inherit the image's ROCm PyTorch environment; the
 follow-up explicitly inherits those package paths and caches its dependencies.
 No inference or throughput result is established by this preparation.
+
+Run `47050930839` executed 94 passing tests across routing, MSA BF16/FP8,
+MXFP8 GEMMs and FP8 block quantization. The phase failed because the separate
+MXFP8 quantization selection only contained a skipped NVIDIA test; that lane
+now selects the gfx950 quantizer test and is repeated with the expert tests.
+Run `47051015899` passed 14 conversion tests, including exact comparisons at
+MiniMax TP4/TP8 shapes and output addressing beyond 2 GiB. Its release/resume
+test stopped at the CUDA-only memory-saver dependency, before exercising the
+allocation lifecycle. Full conversion validation still requires that rerun.
 
 The experimental AITER adapter retains explicit shuffle metadata, converts the
 checkpoint's independent gate/up scales, uses MXFP8 dynamic activation

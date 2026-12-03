@@ -27,7 +27,7 @@ jobs:
   inventory:
     name: MiniMax MI350X / ${{ inputs.phase || 'inventory' }}
     runs-on: [self-hosted, linux, x64, mi350x]
-    timeout-minutes: 240
+    timeout-minutes: 75
     env:
       HF_HUB_CACHE: /data/ajith/models
     steps:
@@ -47,13 +47,22 @@ jobs:
           name: minimax-mi350x-inventory-${{ github.run_id }}
           path: ${{ runner.temp }}/minimax-mi350x-inventory.json
           if-no-files-found: error
-      - name: Prepare checkpoint and validate existing MiniMax GPU kernels
+      - name: Prepare Python dependencies and image stack
         if: inputs.phase != '' && inputs.phase != 'inventory'
+        timeout-minutes: 25
         env:
           BRINGUP_PHASE: ${{ inputs.phase }}
           MINIMAX_IMAGE: ${{ inputs.image }}
         run: |
-          bash test/ci_system/minimax_amd_prepare.sh "$BRINGUP_PHASE"
+          bash test/ci_system/minimax_amd_prepare.sh "$BRINGUP_PHASE" setup
+      - name: Validate MiniMax GPU kernels
+        if: inputs.phase != '' && inputs.phase != 'inventory' && inputs.phase != 'stack'
+        timeout-minutes: 35
+        env:
+          BRINGUP_PHASE: ${{ inputs.phase }}
+          MINIMAX_IMAGE: ${{ inputs.image }}
+        run: |
+          bash test/ci_system/minimax_amd_prepare.sh "$BRINGUP_PHASE" tests
       - name: Save preparation and kernel results
         if: always() && inputs.phase != '' && inputs.phase != 'inventory'
         uses: actions/upload-artifact@v4

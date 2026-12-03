@@ -47,7 +47,10 @@ SUITES = [
     ("mxfp8-gemm", ["amd/gfx950/ops/gemm/test_gluon_mxfp8_gfx950.py"]),
     ("mxfp8-decode", ["amd/gfx950/ops/gemm/test_gluon_mxfp8_decode_gfx950.py"]),
     ("mxfp8-skinny", ["amd/gfx950/ops/gemm/test_mxfp8_skinny_gfx950.py"]),
-    ("mxfp8-quant", ["ops/test_quantization.py", "-k", "mxfp8"]),
+    (
+        "mxfp8-quant",
+        ["amd/gfx950/ops/moe/test_gluon_mxfp_quantize_gfx950.py", "-k", "mxfp8"],
+    ),
     ("fp8-block", ["ops/test_fp8_quantization_block.py"]),
 ]
 
@@ -148,7 +151,10 @@ def main() -> None:
         else SUITES
     )
     if args.phase == "experts":
-        suites = [("aiter-experts", ["amd/gfx950/ops/moe/test_aiter_minimax_mxfp8.py"])]
+        suites = [
+            ("aiter-experts", ["amd/gfx950/ops/moe/test_aiter_minimax_mxfp8.py"]),
+            SUITES[6],
+        ]
     lanes = [suites[i :: len(eligible)] for i in range(len(eligible))]
     with ThreadPoolExecutor(max_workers=len(eligible)) as pool:
         futures = [

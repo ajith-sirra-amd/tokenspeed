@@ -24,6 +24,8 @@
 set -euo pipefail
 phase=${1:?Pass prepare, kernels, conversion, stack, or experts}
 [[ "$phase" == prepare || "$phase" == kernels || "$phase" == conversion || "$phase" == stack || "$phase" == experts ]]
+stage=${2:?Pass setup or tests}
+[[ "$stage" == setup || "$stage" == tests ]]
 result_dir="$RUNNER_TEMP/minimax-$GITHUB_RUN_ID"
 mkdir -p "$result_dir"
 image=${MINIMAX_IMAGE:-lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950}
@@ -46,8 +48,10 @@ common=(--user "$(id -u):$(id -g)"
     -e PYTHONUNBUFFERED=1 -e PIP_INDEX_URL=https://pypi.org/simple
     -e PIP_RETRIES=1 -e PIP_TIMEOUT=30 -e PIP_CACHE_DIR=/tmp/pip-cache
     -e XDG_CACHE_HOME=/tmp/xdg-cache -e TRITON_CACHE_DIR=/tmp/triton-cache)
-docker run --rm "${common[@]}" --entrypoint python3 "$image_id" \
-    test/ci_system/minimax_amd_checkpoint.py inspect --output /results/environment.json
+if [[ "$stage" == setup ]]; then
+    docker run --rm "${common[@]}" --entrypoint python3 "$image_id" \
+        test/ci_system/minimax_amd_checkpoint.py inspect --output /results/environment.json
+fi
 
 if [[ "$phase" == stack ]]; then
     while IFS= read -r candidate; do
@@ -59,7 +63,7 @@ if [[ "$phase" == stack ]]; then
     exit 0
 fi
 
-if [[ "$phase" == prepare ]]; then
+if [[ "$phase" == prepare && "$stage" == setup ]]; then
     if docker container inspect "$download_name" >/dev/null 2>&1; then
         owner=$(docker inspect "$download_name" --format '{{index .Config.Labels "tokenspeed.minimax.revision"}}')
         [[ "$owner" == "$revision" ]] || { echo 'Download container ownership mismatch'; exit 1; }
@@ -102,42 +106,68 @@ download_status() {
 environment_dir="$RUNNER_WORKSPACE/.minimax-env-${image_id#sha256:}"
 mkdir -p "$environment_dir"
 groups=()
-for device in /dev/kfd /dev/dri/renderD*; do
-    groups+=(--group-add "$(stat -c %g "$device")")
-done
+devices=()
+if [[ "$stage" == tests ]]; then
+    for device in /dev/kfd /dev/dri/renderD*; do
+        groups+=(--group-add "$(stat -c %g "$device")")
+    done
+    devices=(--device /dev/kfd --device /dev/dri --shm-size 16g)
+fi
+log_file="$result_dir/$stage.log"
 docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
-    --device /dev/kfd --device /dev/dri --shm-size 16g \
+    "${devices[@]}" \
     --mount "type=bind,src=$environment_dir,dst=/runner-env" \
-    -e BRINGUP_PHASE="$phase" \
+    -e BRINGUP_PHASE="$phase" -e BRINGUP_STAGE="$stage" \
     -e PYTHONPATH=/workspace/tokenspeed-kernel/python:/workspace/tokenspeed-kernel-amd/python \
     --entrypoint bash "$image_id" -ec '
-    # A nested venv inherits base Python, not the image venv containing Torch.
-    python3 -c "import site; print(chr(10).join(site.getsitepackages()))" > /tmp/image-sites
-    if [[ ! -x /runner-env/kernel/bin/python ]]; then
-        python3 -m venv --system-site-packages /runner-env/kernel
+    if [[ "$BRINGUP_STAGE" == setup ]]; then
+        # A nested venv inherits base Python, not the image venv containing Torch.
+        python3 -c "import site; print(chr(10).join(site.getsitepackages()))" > /tmp/image-sites
+        if [[ ! -x /runner-env/kernel/bin/python ]]; then
+            python3 -m venv --system-site-packages /runner-env/kernel
+        fi
+        site_dir=$(/runner-env/kernel/bin/python -c "import sysconfig; print(sysconfig.get_path(\"purelib\"))")
+        cp /tmp/image-sites "$site_dir/image-stack.pth"
     fi
-    site_dir=$(/runner-env/kernel/bin/python -c "import sysconfig; print(sysconfig.get_path(\"purelib\"))")
-    cp /tmp/image-sites "$site_dir/image-stack.pth"
     source /runner-env/kernel/bin/activate
     python -c "import torch; print(\"Inherited Torch:\", torch.__version__, torch.version.hip)"
-    export PIP_CACHE_DIR=/runner-env/pip-cache
-    python -m pip install "pytest>=9" packaging psutil einops \
-        "tokenspeed-triton>=3.9.10.post20261028" \
-        "tokenspeed-proton>=3.9.10.post20261028" \
-        "tokenspeed-iris==0.0.0.post20261031" "torch_memory_saver==0.0.9.post1"
-    python -m pip freeze > /results/kernel-packages.txt
+    if [[ "$BRINGUP_STAGE" == setup ]]; then
+        export PIP_CACHE_DIR=/runner-env/pip-cache
+        timeout 1200 python -m pip install "pytest>=9" packaging psutil einops \
+            "tokenspeed-triton>=3.9.10.post20261028" \
+            "tokenspeed-proton>=3.9.10.post20261028" \
+            "tokenspeed-iris==0.0.0.post20261031"
+        # PyPI wheels are CUDA builds. 0.0.10 also fixes ROCm library discovery.
+        TMS_PLATFORM=hip timeout 1200 python -m pip install \
+            --no-binary torch_memory_saver "torch_memory_saver==0.0.10"
+        python -c "from torch_memory_saver.utils import get_binary_path_from_package; print(get_binary_path_from_package(\"torch_memory_saver_hook_mode_preload\"))"
+        python -m pip freeze > /results/kernel-packages.txt
+        exit 0
+    fi
     python test/ci_system/minimax_amd_gpu_tests.py --output /results --phase "$BRINGUP_PHASE"
-' > "$result_dir/kernels.log" 2>&1 &
+' > "$log_file" 2>&1 &
 kernel_pid=$!
 
+next_heartbeat=0
 while kill -0 "$kernel_pid" 2>/dev/null; do
-    date -u '+%Y-%m-%dT%H:%M:%SZ MiniMax GPU validation active'
-    tail -n 8 "$result_dir/kernels.log"
-    download_status
-    sleep 120
+    if (( SECONDS >= next_heartbeat )); then
+        date -u "+%Y-%m-%dT%H:%M:%SZ MiniMax $phase / $stage active"
+        tail -n 8 "$log_file"
+        if [[ "$stage" == tests ]]; then
+            rocm-smi --showuse --showmeminfo vram --json | tee -a "$result_dir/gpu-activity.jsonl"
+            for suite_log in "$result_dir"/*.log; do
+                [[ "$suite_log" == "$log_file" || "$suite_log" == "$result_dir/setup.log" ]] && continue
+                tail -n 3 -v "$suite_log"
+            done
+        fi
+        download_status
+        next_heartbeat=$((SECONDS + 120))
+    fi
+    sleep 10
 done
 kernel_rc=0
 wait "$kernel_pid" || kernel_rc=$?
 download_status
-printf 'kernel_exit=%s; download readiness is recorded separately\n' "$kernel_rc"
+tail -n 30 "$log_file"
+printf '%s_exit=%s; download readiness is recorded separately\n' "$stage" "$kernel_rc"
 exit "$kernel_rc"
