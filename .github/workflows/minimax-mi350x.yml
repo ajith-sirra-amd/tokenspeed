@@ -32,11 +32,11 @@ on:
         default: lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950
         type: string
       execution_mode:
-        description: Server execution (decode_graph keeps prefill eager)
+        description: Server execution (full_graph also captures 512-token prefill)
         required: true
         default: eager
         type: choice
-        options: [eager, decode_graph]
+        options: [eager, decode_graph, full_graph]
       benchmark_concurrencies:
         description: Comma-separated sweep points (subset of 1,8,16,32,64)
         required: true

@@ -103,6 +103,10 @@ The `MiniMax TokenSpeed AMD bring-up` workflow has explicit phases:
   1/2/4/8/16/32/64 while keeping prefill eager. Model precision, NaN checks,
   prefix workload and correctness gates stay the same. This mode is an
   experiment until GPU correctness and throughput validation passes.
+  `execution_mode=full_graph` retains the same decode buckets and also enables
+  a 512-token prefill graph bucket, matching the prefill chunk limit. This is
+  a separate experiment: verify prefill capture/replay in the server log and
+  pass the chat and kernel gates before comparing throughput or TTFT.
 Run names include the GPU type, selected concurrencies and execution mode.
 - `profile`: use the benchmark server limits and precision, repeat the chat
   correctness gate, require the gateway to acknowledge profiling on the single

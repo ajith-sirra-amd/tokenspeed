@@ -84,12 +84,22 @@ def check_chat_answer(response: dict, expected: str) -> str:
 
 
 def execution_args(mode: str) -> list[str]:
-    """Isolate decode replay while retaining eager prefill for this comparison."""
+    """Select eager, decode-only, or prefill-and-decode graph execution."""
     if mode == "eager":
         return ["--enforce-eager"]
-    if mode == "decode_graph":
+    if mode in ("decode_graph", "full_graph"):
+        prefill = (
+            ["--disable-prefill-graph"]
+            if mode == "decode_graph"
+            else [
+                "--prefill-graph-max-tokens",
+                "512",
+                "--prefill-graph-capture-token-sizes",
+                "512",
+            ]
+        )
         return [
-            "--disable-prefill-graph",
+            *prefill,
             "--max-cudagraph-capture-size",
             "64",
             "--cudagraph-capture-sizes",
@@ -348,7 +358,9 @@ def main() -> None:
     parser.add_argument("--cache-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
-        "--execution-mode", choices=("eager", "decode_graph"), required=True
+        "--execution-mode",
+        choices=("eager", "decode_graph", "full_graph"),
+        required=True,
     )
     from test.ci_system.minimax_amd_benchmark import parse_concurrencies
 
