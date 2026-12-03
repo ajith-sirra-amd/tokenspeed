@@ -73,6 +73,10 @@ Runtime installation uses a writable source archive named for the commit,
 caches native builds in the image-specific environment, and constrains Torch,
 AITER and FlyDSL to the image's installed versions. A CLI/import pass does not
 establish generation correctness. Runtime setup has a 50-minute build limit.
+It builds a cached container layer with the OpenSSL and OpenMPI development
+packages required by TokenSpeed's ROCm CI. The layer records its immutable GPU
+base image and reuses that base's Python/compiler caches; inference containers
+still run as the runner UID. Both base and resulting image IDs are recorded.
 
 GPU suites run concurrently on gfx950 devices with less than 2 GiB already
 allocated; GPUs with larger existing allocations are left alone. Each suite

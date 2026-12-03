@@ -30,6 +30,22 @@ result_dir="$RUNNER_TEMP/minimax-$GITHUB_RUN_ID"
 mkdir -p "$result_dir"
 image=${MINIMAX_IMAGE:-lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950}
 image_id=$(docker image inspect "$image" --format '{{.Id}}')
+base_image_id="$image_id"
+if [[ "$phase" == runtime ]]; then
+    # Add CPU build headers without replacing the selected ROCm/Torch stack.
+    read -r dockerfile_hash _ < <(sha256sum test/ci_system/minimax_amd_runtime.Dockerfile)
+    source_image="ts-minimax-source:${base_image_id#sha256:}"
+    runtime_image="ts-minimax-runtime-base:${base_image_id#sha256:}-${dockerfile_hash:0:12}"
+    if ! docker image inspect "$runtime_image" >/dev/null 2>&1; then
+        docker tag "$base_image_id" "$source_image"
+        docker build --pull=false --build-arg "BASE_IMAGE=$source_image" \
+            --label "tokenspeed.minimax.base-image=$base_image_id" \
+            --tag "$runtime_image" - < test/ci_system/minimax_amd_runtime.Dockerfile
+    fi
+    [[ "$(docker image inspect "$runtime_image" --format '{{index .Config.Labels "tokenspeed.minimax.base-image"}}')" == "$base_image_id" ]]
+    printf '%s\n' "$base_image_id" > "$result_dir/runtime-base-image-id.txt"
+    image_id=$(docker image inspect "$runtime_image" --format '{{.Id}}')
+fi
 docker image inspect "$image_id" --format '{{json .RepoDigests}}' > "$result_dir/image-digests.json"
 printf '%s\n' "$image_id" > "$result_dir/image-id.txt"
 revision=ce7f4df87d2e05262f5775f373dac4772f134041
@@ -103,7 +119,8 @@ download_status() {
     fi
 }
 
-environment_dir="$RUNNER_WORKSPACE/.minimax-env-${image_id#sha256:}"
+# The runtime layer adds CPU headers only; reuse its exact GPU base environment.
+environment_dir="$RUNNER_WORKSPACE/.minimax-env-${base_image_id#sha256:}"
 mkdir -p "$environment_dir"
 source_mount=()
 if [[ "$phase" == runtime ]]; then
