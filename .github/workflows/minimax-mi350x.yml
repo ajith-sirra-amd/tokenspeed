@@ -11,7 +11,7 @@ on:
         type: choice
         options: [inventory, prepare, kernels, conversion, stack, experts, runtime, smoke, accuracy]
       image:
-        description: Existing local image for kernel validation
+        description: Image reference for validation (pulled if absent; use a digest to pin)
         required: true
         default: lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950
         type: string

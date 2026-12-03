@@ -29,7 +29,17 @@ stage=${2:?Pass setup or tests}
 result_dir="$RUNNER_TEMP/minimax-$GITHUB_RUN_ID"
 mkdir -p "$result_dir"
 image=${MINIMAX_IMAGE:-lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950}
+{
+    printf 'Resolving selected image: %s\n' "$image"
+    if ! docker image inspect "$image" >/dev/null 2>&1; then
+        # Runner image cleanup may remove a previously validated local tag.
+        # Fetch the explicitly selected reference; never substitute a stack.
+        timeout 1200 docker pull "$image"
+    fi
+    docker image inspect "$image" --format '{{.Id}} {{json .RepoDigests}}'
+} 2>&1 | tee "$result_dir/image-setup.log"
 image_id=$(docker image inspect "$image" --format '{{.Id}}')
+docker image inspect "$image_id" --format '{{json .RepoDigests}}' > "$result_dir/base-image-digests.json"
 base_image_id="$image_id"
 if [[ "$phase" == runtime || "$phase" == smoke || "$phase" == accuracy ]]; then
     # Add CPU build headers without replacing the selected ROCm/Torch stack.

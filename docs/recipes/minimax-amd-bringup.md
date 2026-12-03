@@ -74,9 +74,11 @@ The `MiniMax TokenSpeed MI350X bring-up` workflow has explicit phases:
   evaluation cache separate from the read-only model mount. The client command,
   log and per-question answer checks are retained, with a 30-minute client limit.
 
-Dispatch `prepare` on branch `minimax-mi350x`. The optional image input selects
-an existing local image; the workflow never silently pulls another stack. The preparation script resolves
-and records the local runner image's immutable ID and repository digests. It
+Dispatch `prepare` on branch `minimax-mi350x`. The image input selects the
+container stack. If the reference is absent locally, setup pulls that exact
+reference with a 20-minute limit; use a repository digest to pin the image.
+Setup retains `image-setup.log`, including failures before any GPU work, and
+records the base image's immutable ID and repository digests. It
 uses separate Python environments inside containers and writes the
 model cache as the runner UID. Source mounts are read-only. Only the GPU container
 named for the current run is removed on completion or cancellation. The
@@ -208,6 +210,10 @@ three release/resume cycles with first-use and warmed kernels. The earlier
 ROCm 7.2.4 runner image loads both system and Torch-bundled HIP libraries under
 the preload hook and fails Triton module loading; it is not a validated
 memory-saver deployment.
+
+The same validated Linux amd64 image can be selected immutably as
+`vllm/vllm-openai-rocm@sha256:dcc099d8f37cbc3bbf504b88122592e82f86999789e8fb06204601faea6de487`.
+Its registry config digest matches the previously tested local image ID.
 
 Run `47062011388` passed all 31 expert-phase GPU tests in the selected ROCm 10
 image, plus two CPU admission checks. The GPU checks cover all eight numerical
