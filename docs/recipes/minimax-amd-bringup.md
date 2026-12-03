@@ -61,6 +61,15 @@ The `MiniMax TokenSpeed MI350X bring-up` workflow has explicit phases:
   completion requests cover sequential and concurrent generation. Startup is
   limited to 15 minutes. Commands, server logs and responses are artifacts;
   successful smoke execution is not an accuracy or throughput benchmark.
+- `accuracy`: repeat the smoke validation, then use the existing
+  `test/single_request_benchmark/gsm8k_decode.py` chat client on the first 32
+  GSM8K test questions. It runs greedy generation at concurrency four, with
+  at most 3,072 output tokens and a bring-up floor of 28/32 correct answers
+  (`--min-accuracy 0.875`). This small evaluation detects gross correctness
+  regressions; it is not a full-dataset accuracy claim or a tuned performance
+  baseline. Dataset setup happens before GPU admission, using a writable
+  evaluation cache separate from the read-only model mount. The client command,
+  log and per-question answer checks are retained, with a 30-minute client limit.
 
 Dispatch `prepare` on branch `minimax-mi350x`. The optional image input selects
 an existing local image; the workflow never silently pulls another stack. The preparation script resolves

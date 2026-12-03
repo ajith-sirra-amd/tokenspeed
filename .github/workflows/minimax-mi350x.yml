@@ -9,7 +9,7 @@ on:
         required: true
         default: prepare
         type: choice
-        options: [inventory, prepare, kernels, conversion, stack, experts, runtime, smoke]
+        options: [inventory, prepare, kernels, conversion, stack, experts, runtime, smoke, accuracy]
       image:
         description: Existing local image for kernel validation
         required: true
@@ -49,7 +49,7 @@ jobs:
           if-no-files-found: error
       - name: Prepare Python dependencies and image stack
         if: inputs.phase != '' && inputs.phase != 'inventory'
-        timeout-minutes: ${{ (inputs.phase == 'runtime' || inputs.phase == 'smoke') && 60 || 25 }}
+        timeout-minutes: ${{ (inputs.phase == 'runtime' || inputs.phase == 'smoke' || inputs.phase == 'accuracy') && 60 || 25 }}
         env:
           BRINGUP_PHASE: ${{ inputs.phase }}
           MINIMAX_IMAGE: ${{ inputs.image }}
@@ -57,7 +57,7 @@ jobs:
           bash test/ci_system/minimax_amd_prepare.sh "$BRINGUP_PHASE" setup
       - name: Validate MiniMax kernels and model construction
         if: inputs.phase != '' && inputs.phase != 'inventory' && inputs.phase != 'stack'
-        timeout-minutes: ${{ inputs.phase == 'smoke' && 60 || 35 }}
+        timeout-minutes: ${{ (inputs.phase == 'smoke' || inputs.phase == 'accuracy') && 60 || 35 }}
         env:
           BRINGUP_PHASE: ${{ inputs.phase }}
           MINIMAX_IMAGE: ${{ inputs.image }}

@@ -28,6 +28,7 @@ import json
 import os
 import signal
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -57,7 +58,7 @@ def check_completion(response: dict) -> str:
     return text
 
 
-def run_smoke(cache: Path, output: Path) -> None:
+def run_smoke(cache: Path, output: Path, *, validation: str) -> None:
     snapshot = cache / f"models--{MODEL.replace('/', '--')}" / "snapshots" / REVISION
     checkpoint = verify_snapshot(snapshot)
     (output / "smoke-checkpoint.json").write_text(json.dumps(checkpoint, indent=2))
@@ -152,6 +153,49 @@ def run_smoke(cache: Path, output: Path) -> None:
             }
             (output / "smoke-results.json").write_text(json.dumps(report, indent=2))
             print(json.dumps(report), flush=True)
+            if validation == "accuracy":
+                evaluation = [
+                    sys.executable,
+                    "test/single_request_benchmark/gsm8k_decode.py",
+                    "--base-url",
+                    base,
+                    "--model",
+                    "minimax-m3.1-flash",
+                    "--config",
+                    "minimax-mi350x-target-bf16kv-eager",
+                    "--num-prompts",
+                    "32",
+                    "--concurrency",
+                    "4",
+                    "--max-tokens",
+                    "3072",
+                    "--chat-template-kwargs",
+                    "{}",
+                    "--min-accuracy",
+                    "0.875",
+                    "--num-gpus",
+                    "8",
+                    "--timeout-s",
+                    "600",
+                    "--output",
+                    str(output / "gsm8k-results.jsonl"),
+                ]
+                (output / "accuracy-command.json").write_text(
+                    json.dumps(evaluation, indent=2)
+                )
+                # The checkpoint mount is read-only. Dataset downloads use the
+                # same writable evaluation cache populated during CPU setup.
+                environment = dict(os.environ)
+                environment["HF_HUB_CACHE"] = "/runner-env/eval-hub-cache"
+                with (output / "accuracy.log").open("w") as accuracy_log:
+                    subprocess.run(
+                        evaluation,
+                        env=environment,
+                        stdout=accuracy_log,
+                        stderr=subprocess.STDOUT,
+                        check=True,
+                        timeout=1800,
+                    )
         finally:
             if server.poll() is None:
                 with contextlib.suppress(ProcessLookupError):
@@ -168,8 +212,9 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--cache-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--validation", choices=("smoke", "accuracy"), required=True)
     args = parser.parse_args()
-    run_smoke(args.cache_dir, args.output)
+    run_smoke(args.cache_dir, args.output, validation=args.validation)
 
 
 if __name__ == "__main__":

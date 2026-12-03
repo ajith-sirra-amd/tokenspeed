@@ -167,13 +167,21 @@ def main() -> None:
     parser.add_argument("--idle-wait-seconds", type=int, required=True)
     parser.add_argument(
         "--phase",
-        choices=("prepare", "kernels", "conversion", "experts", "runtime", "smoke"),
+        choices=(
+            "prepare",
+            "kernels",
+            "conversion",
+            "experts",
+            "runtime",
+            "smoke",
+            "accuracy",
+        ),
         required=True,
     )
     args = parser.parse_args()
     if args.idle_wait_seconds < 0:
         parser.error("--idle-wait-seconds must be nonnegative")
-    if args.phase in ("experts", "smoke"):
+    if args.phase in ("experts", "smoke", "accuracy"):
         spec = importlib.util.find_spec("aiter")
         if spec is None or spec.origin is None:
             raise RuntimeError("The expert phase requires an installed AITER package")
@@ -193,14 +201,14 @@ def main() -> None:
     eligible = wait_for_devices(
         args.output,
         timeout_seconds=args.idle_wait_seconds,
-        required_devices=8 if args.phase == "smoke" else 1,
+        required_devices=8 if args.phase in ("smoke", "accuracy") else 1,
     )
     suites = (
         [("expert-conversion", ["ops/test_nvfp4_to_mxfp8.py"])]
         if args.phase == "conversion"
         else SUITES
     )
-    if args.phase in ("experts", "smoke"):
+    if args.phase in ("experts", "smoke", "accuracy"):
         expert_test = "amd/gfx950/ops/moe/test_aiter_minimax_mxfp8.py"
         suites = [
             (
@@ -218,7 +226,7 @@ def main() -> None:
             SUITES[6],
             ("expert-conversion", ["ops/test_nvfp4_to_mxfp8.py"]),
         ]
-    if args.phase in ("runtime", "smoke"):
+    if args.phase in ("runtime", "smoke", "accuracy"):
         model_suites = [
             (
                 "runtime-model",
@@ -249,13 +257,15 @@ def main() -> None:
     )
     if not all(result["success"] for result in results):
         raise SystemExit(1)
-    if args.phase == "smoke":
+    if args.phase in ("smoke", "accuracy"):
         with (args.output / "smoke.log").open("w") as log:
             subprocess.run(
                 [
                     sys.executable,
                     "-m",
                     "test.ci_system.minimax_amd_smoke",
+                    "--validation",
+                    args.phase,
                     "--cache-dir",
                     os.environ["HF_HUB_CACHE"],
                     "--output",
@@ -264,7 +274,7 @@ def main() -> None:
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 check=True,
-                timeout=1500,
+                timeout=3300 if args.phase == "accuracy" else 1500,
             )
 
 
