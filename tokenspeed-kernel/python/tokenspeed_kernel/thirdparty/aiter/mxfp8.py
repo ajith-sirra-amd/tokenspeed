@@ -84,7 +84,8 @@ def apply_mxfp8_experts(
     route_ids: torch.Tensor,
 ) -> torch.Tensor:
     """Apply TP-local experts with generalized SwiGLU and final route weighting."""
-    from aiter import ActivationType, QuantType, fused_moe
+    from aiter import ActivationType, QuantType
+    from aiter.fused_moe import fused_moe
     from aiter.ops.flydsl.moe_common import GateMode
 
     return fused_moe(

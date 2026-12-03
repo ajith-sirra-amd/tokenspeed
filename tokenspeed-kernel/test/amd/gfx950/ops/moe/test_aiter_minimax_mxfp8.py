@@ -169,8 +169,9 @@ def _plan(hidden, intermediate, experts):
         (128, 6144, 768, 17),
         (128, 6144, 384, 65),
     ],
+    ids=("small_decode", "small_prefill", "tp4", "tp8"),
 )
-@pytest.mark.parametrize("input_scale", [0.1, 3.0])
+@pytest.mark.parametrize("input_scale", [0.1, 3.0], ids=("low", "high"))
 def test_experts_match_mxfp8_reference(
     experts, hidden, intermediate, tokens, input_scale
 ):

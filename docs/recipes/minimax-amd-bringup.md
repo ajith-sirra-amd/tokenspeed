@@ -46,6 +46,9 @@ The `MiniMax TokenSpeed MI350X bring-up` workflow has explicit phases:
 - `experts`: test the experimental AITER expert adapter explicitly. It requires
   an image containing a compatible AITER/FlyDSL stack. It is not yet part of
   normal model backend discovery.
+  The eight numerical cases are distributed across available GPUs and include
+  MiniMax's full 128-expert bank. Artifacts retain the installed AITER API sources
+  to distinguish adapter bugs from dependency-version differences.
 - `runtime`: build and install TokenSpeed and its native engine from the
   dispatched source commit in the selected AITER image, then check the CLI and
   MiniMax model import. It does not launch a model or allocate GPUs.

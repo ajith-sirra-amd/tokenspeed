@@ -23,8 +23,10 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -121,6 +123,20 @@ def main() -> None:
         required=True,
     )
     args = parser.parse_args()
+    if args.phase == "experts":
+        spec = importlib.util.find_spec("aiter")
+        if spec is None or spec.origin is None:
+            raise RuntimeError("The expert phase requires an installed AITER package")
+        package = Path(spec.origin).parent
+        for relative in (
+            "fused_moe.py",
+            "ops/shuffle.py",
+            "ops/flydsl/moe_common.py",
+        ):
+            shutil.copyfile(
+                package / relative,
+                args.output / f"aiter-{relative.replace('/', '-')}",
+            )
     if not torch.version.hip or not torch.cuda.is_available():
         raise RuntimeError("ROCm PyTorch with visible AMD GPUs is required")
     devices = []
@@ -151,8 +167,20 @@ def main() -> None:
         else SUITES
     )
     if args.phase == "experts":
+        expert_test = "amd/gfx950/ops/moe/test_aiter_minimax_mxfp8.py"
         suites = [
-            ("aiter-experts", ["amd/gfx950/ops/moe/test_aiter_minimax_mxfp8.py"]),
+            (
+                f"expert-{scale}-{shape}",
+                [f"{expert_test}::test_experts_match_mxfp8_reference[{scale}-{shape}]"],
+            )
+            for scale in ("low", "high")
+            for shape in ("small_decode", "small_prefill", "tp4", "tp8")
+        ]
+        suites += [
+            (
+                "expert-lifecycle",
+                [expert_test, "-k", "not test_experts_match_mxfp8_reference"],
+            ),
             SUITES[6],
             ("expert-conversion", ["ops/test_nvfp4_to_mxfp8.py"]),
         ]
