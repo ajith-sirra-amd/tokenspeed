@@ -1,8 +1,94 @@
 # MiniMax M3.1 on AMD: bring-up status
 
-This branch prepares MiniMax-M3.1-Flash for TokenSpeed on AMD gfx950. MI350X
-has passed three short chat correctness checks; broader accuracy and throughput
-validation remain pending. MI355X validation is separate.
+This branch prepares MiniMax-M3.1-Flash for TokenSpeed on AMD gfx950. Short
+generation checks and TP8 throughput runs have passed on MI350X and MI355X.
+TP4 validation and broader accuracy evaluation remain required. Use MI350X
+for end-to-end model support and portability validation; use MI355X for performance,
+profiling and optimization. Historical MI350X throughput runs are retained as
+evidence, but further performance comparisons use MI355X. Results for one
+parallelism size or execution mode do not validate the others.
+
+## PR roadmap
+
+### Phase 1: support with useful performance and passing accuracy
+
+Deliver MiniMax serving on MI350X and MI355X, with TP4 and TP8 support,
+explicit dependencies and reproducible server/client commands. MI355X TP4
+is the primary performance configuration; retain TP8 portability checks.
+Correctness on MI350X means end-to-end model support, including:
+
+- Checkpoint loading/conversion, dependency setup and TP4/TP8 startup.
+- Prefill, decode, sequential and concurrent generation, and completion/chat
+  API behavior, including streaming, EOS and requested output limits.
+- Batching and scheduling under supported concurrency/context limits, prefix
+  caching, chunked prefill and graph execution for claimed configurations.
+- Request completion and cancellation, repeated serving, resource cleanup,
+  and memory release/resume for affected paths.
+- Numerical kernel tests and model-level accuracy evaluation.
+
+Validate each feature through this full path before claiming support.
+DSpark is scoped to Phase 2; Phase 1 uses no speculative decoding.
+Exercise load to validate functionality and stability
+on MI350X; throughput sweeps and optimization profiles belong on MI355X.
+MI355X also requires end-to-end support checks, in addition to performance.
+Include checkpoint conversion, expert dispatch and model correctness tests,
+graph replay and memory release/resume validation for the affected paths.
+
+On MI355X, measure 8,192 input / 1,024 output tokens at C1/C8/C16/C32/C64, with a 70%
+shared prefix and five-minute submission windows followed by drain. Report
+actual cache reuse, completed and failed requests, total and per-GPU output
+throughput, per-user decode speed, TTFT and TPOT. Performance must be useful
+under concurrent load; reaching 70% of the SA reference is an initial target,
+not a release requirement for a configuration without speculative decoding.
+
+The 32-question GSM8K check is a bring-up gate, not sufficient evidence for
+the support PR's accuracy claim. Before submission, run a pinned, broader
+evaluation on the final supported configurations and compare with a trusted
+baseline using the same questions, template and generation settings. Fix the
+evaluation protocol and regression tolerance before inspecting the results.
+Retain per-question outputs and validate the final changes on fresh servers.
+Only claim support for configurations that pass their correctness checks.
+
+This phase can use MXFP8 experts and BF16 KV without speculation. Native FP4
+and compressed KV are follow-up work unless needed for useful baseline
+performance. DSpark implementation and validation belong exclusively to Phase 2.
+Keep machine-specific orchestration separate from the minimal
+upstream support changes, tests and public recipes.
+
+### Phase 2: match vLLM performance
+
+Use MI355X TP4 as the primary comparison, with matching workload, concurrency,
+prefix reuse, GPU count, generation settings and measurement windows. Pin both
+stacks and disclose checkpoint and precision differences. Maintain a controlled
+8K/1K comparison and add the heavier agentic workload after capacity and
+correctness pass. Published SA agentic results remain a separate reference
+until those workload settings are reproduced.
+
+Profile prefill and decode, review the selected source paths, and close the
+measured gaps with focused PRs. Enable and validate the existing DSpark support
+in this phase for performance improvement and matching. Other candidates
+include native FP4 experts and compressed attention/index KV; prioritize them
+using measured evidence. Validate real speculative acceptance, end-to-end
+support on both GPU types and accuracy. SA's synthetic
+acceptance result must be labeled separately from real-acceptance results.
+Match throughput within measured run variation under comparable latency and
+accuracy constraints, using repeated measurements for the final claim.
+
+### Phase 3: exceed vLLM performance
+
+Start from the validated Phase 2 baseline. Capture actual GPU kernel timings,
+map the leading prefill/decode costs to source, implement original kernel or
+scheduling improvements, then recheck correctness and end-to-end performance.
+Check open and closed PRs for duplication or necessary prerequisites; preserve
+attribution when an existing dependency is needed. PR search is not the source
+of the optimization plan.
+
+Submit focused optimization PRs with numerical tests, reproducible profiles
+and benchmarks, and a repeatable improvement beyond run variation on the
+declared workload. Report latency, accuracy and memory tradeoffs alongside
+throughput. Check MI355X TP4/TP8 for performance regressions and MI350X TP4/TP8
+for correctness regressions. Do not infer a measured MI350X throughput number
+from MI355X results.
 
 ## Development machine and model cache
 
@@ -87,7 +173,7 @@ The `MiniMax TokenSpeed AMD bring-up` workflow has explicit phases:
   reaching it before five minutes fails validation.
   Server limits are 10,240 tokens per sequence, 655,360 total cache tokens
   and 64 sequence slots, with GPU prefix caching enabled, Host L2 disabled,
-  BF16 KV, eager execution and no speculation. The larger cache can hold
+  BF16 KV, the selected execution mode and no speculation. The larger cache can hold
   C64 even without sharing. The requested 70% prefix is a workload property;
   actual block-aligned reuse is measured from engine admission counters on
   port 8081, separately for each point, excluding warm-up. Hit counters appear
@@ -254,12 +340,15 @@ bring-up enablement; it does not establish full-model inference correctness.
 3. Validate a short target-only prefill/decode using an explicitly documented
    cache format. This first correctness configuration is not a performance
    comparison with the optimized vLLM NVFP4-cache configuration.
-4. Adapt NVFP4 attention and index-cache kernels to TokenSpeed's cache
+4. Complete Phase 1 correctness and accuracy validation on each claimed
+   GPU/TP configuration, and fixed-length performance validation on MI355X,
+   before preparing the support PR.
+5. For Phase 2, investigate NVFP4 attention and index-cache kernels within TokenSpeed's cache
    allocation, page tables and graph execution. Validate batching, prefix
    reuse, request retraction and memory release/resume.
-5. Enable DSpark and validate target verification and accepted-token handling.
-6. Compare with vLLM using the same checkpoint, precision, client workload and
-   MI350X hardware. Profile the correct baseline before proposing new kernel
+6. Enable DSpark and validate target verification and accepted-token handling.
+7. Compare with vLLM using the same checkpoint, precision, client workload and
+   GPU count, prioritizing MI355X TP4. Profile the correct baseline before proposing new kernel
    optimizations; check existing PRs for duplication and preserve attribution
    for any reused code.
 
