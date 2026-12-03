@@ -25,6 +25,8 @@ from __future__ import annotations
 import argparse
 import importlib.metadata
 import json
+import site
+import sys
 from pathlib import Path
 
 MODEL = "MiniMaxAI/MiniMax-M3.1-Flash"
@@ -68,6 +70,8 @@ def main() -> None:
         import torch
 
         result = {
+            "executable": sys.executable,
+            "site_packages": site.getsitepackages(),
             "torch": torch.__version__,
             "hip": torch.version.hip,
             "packages": {

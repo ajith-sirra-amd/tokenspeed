@@ -32,19 +32,32 @@ hf download MiniMaxAI/MiniMax-M3.1-Flash \
 This is the preparation command, not evidence that weights have been
 downloaded. The returned snapshot path is the model path for serving.
 
-The `MiniMax TokenSpeed MI350X bring-up` workflow has three explicit phases:
+The `MiniMax TokenSpeed MI350X bring-up` workflow has four explicit phases:
 
 - `inventory`: inspect host and cached-model metadata without allocating GPUs.
 - `prepare`: download the pinned checkpoint in a CPU-only container while GPU
   tests validate existing MiniMax routing, MSA attention and MXFP8 building
   blocks from this checkout.
 - `kernels`: repeat the GPU validation without downloading weights.
+- `conversion`: validate NVFP4-to-MXFP8 conversion at MiniMax TP4/TP8 shapes,
+  including separate gate/up scales and the intermediate BF16 rounding.
 
 Dispatch `prepare` on branch `minimax-mi350x`. The preparation script resolves
 and records the local runner image's immutable ID and repository digests. It
-uses separate temporary Python environments inside containers and writes the
-model cache as the runner UID. Source mounts are read-only. Only containers
-named for this workflow run are removed on completion or cancellation.
+uses separate Python environments inside containers and writes the
+model cache as the runner UID. Source mounts are read-only. Only the GPU container
+named for the current run is removed on completion or cancellation. The
+CPU-only downloader persists across GPU jobs under the revision-specific name
+`ts-minimax-download-ce7f4df87d2e`, with a three-hour timeout. Its script and
+completion report live in `.tokenspeed-minimax-<revision>` inside the cache.
+Each GPU job records its state and recent download log. The kernel environment
+and pip cache persist under the runner workspace, keyed by the immutable
+image ID. Its site configuration explicitly inherits the image environment
+containing ROCm PyTorch. A failed download is
+resumed from cached blobs by the next `prepare` dispatch. GPU validation
+success does not imply the download is complete; serving requires the
+verified `checkpoint.json` report. To stop the download explicitly on the
+runner, use `docker stop ts-minimax-download-ce7f4df87d2e`.
 
 GPU suites run concurrently on gfx950 devices with less than 2 GiB already
 allocated; GPUs with larger existing allocations are left alone. Each suite

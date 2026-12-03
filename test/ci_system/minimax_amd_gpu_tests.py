@@ -112,6 +112,9 @@ def run_lane(device: int, suites: list, output: Path) -> list[dict]:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--phase", choices=("prepare", "kernels", "conversion"), required=True
+    )
     args = parser.parse_args()
     if not torch.version.hip or not torch.cuda.is_available():
         raise RuntimeError("ROCm PyTorch with visible AMD GPUs is required")
@@ -137,7 +140,12 @@ def main() -> None:
     print(json.dumps({"devices": devices, "eligible": eligible}), flush=True)
     if not eligible:
         raise RuntimeError("No idle gfx950 GPU available for validation")
-    lanes = [SUITES[i :: len(eligible)] for i in range(len(eligible))]
+    suites = (
+        [("expert-conversion", ["ops/test_nvfp4_to_mxfp8.py"])]
+        if args.phase == "conversion"
+        else SUITES
+    )
+    lanes = [suites[i :: len(eligible)] for i in range(len(eligible))]
     with ThreadPoolExecutor(max_workers=len(eligible)) as pool:
         futures = [
             pool.submit(run_lane, device, suites, args.output)

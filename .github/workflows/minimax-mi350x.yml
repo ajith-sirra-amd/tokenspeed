@@ -9,12 +9,7 @@ on:
         required: true
         default: prepare
         type: choice
-        options: [inventory, prepare, kernels]
-  push:
-    branches: [minimax-mi350x]
-    paths:
-      - .github/workflows/minimax-mi350x.yml
-      - test/ci_system/minimax_amd_preflight.py
+        options: [inventory, prepare, kernels, conversion]
 
 permissions:
   contents: read
@@ -25,6 +20,7 @@ concurrency:
 
 jobs:
   inventory:
+    name: MiniMax MI350X / ${{ inputs.phase || 'inventory' }}
     runs-on: [self-hosted, linux, x64, mi350x]
     timeout-minutes: 240
     env:
@@ -47,13 +43,13 @@ jobs:
           path: ${{ runner.temp }}/minimax-mi350x-inventory.json
           if-no-files-found: error
       - name: Prepare checkpoint and validate existing MiniMax GPU kernels
-        if: inputs.phase == 'prepare' || inputs.phase == 'kernels'
+        if: inputs.phase != '' && inputs.phase != 'inventory'
         env:
           BRINGUP_PHASE: ${{ inputs.phase }}
         run: |
           bash test/ci_system/minimax_amd_prepare.sh "$BRINGUP_PHASE"
       - name: Save preparation and kernel results
-        if: always() && (inputs.phase == 'prepare' || inputs.phase == 'kernels')
+        if: always() && inputs.phase != '' && inputs.phase != 'inventory'
         uses: actions/upload-artifact@v4
         with:
           name: minimax-mi350x-${{ inputs.phase }}-${{ github.run_id }}
