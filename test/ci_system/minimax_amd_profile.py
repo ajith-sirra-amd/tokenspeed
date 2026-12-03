@@ -33,6 +33,16 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
+def check_profile_started(response: dict) -> None:
+    """Require the gateway to start profiling on our one TP8 engine."""
+    if (
+        response["status"] != "success"
+        or response["total_workers"] != 1
+        or response["workers_profiled"] != 1
+    ):
+        raise RuntimeError(f"Profiler did not start on the TP8 engine: {response}")
+
+
 def summarize_kernels(
     paths: list[Path], *, expected_ranks: int, expected_stages: tuple[str, ...]
 ) -> dict:
@@ -150,13 +160,11 @@ def profile_server(base: str, output: Path, model_path: Path, *, hardware: str) 
         "profile_by_stage": True,
         "with_stack": False,
         "record_shapes": True,
-        "profile_id": f"minimax-{hardware.lower()}",
     }
     (output / "profile-command.json").write_text(json.dumps(capture, indent=2))
     response = request_json(f"{base}/start_profile", capture, timeout=120)
     (output / "profile-start.json").write_text(json.dumps(response, indent=2))
-    if response.get("success") is False:
-        raise RuntimeError(f"Profiler rejected capture: {response}")
+    check_profile_started(response)
     results = workload(32)
     (output / "profile-requests.json").write_text(json.dumps(results, indent=2))
     paths = sorted(trace_dir.glob("*.trace.json.gz"))

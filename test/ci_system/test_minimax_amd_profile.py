@@ -25,7 +25,32 @@ import json
 from pathlib import Path
 
 import pytest
-from minimax_amd_profile import summarize_kernels
+from minimax_amd_profile import check_profile_started, summarize_kernels
+
+
+def test_profile_start_accepts_the_gateway_engine_acknowledgement():
+    check_profile_started(
+        {"status": "success", "total_workers": 1, "workers_profiled": 1}
+    )
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        {"status": "error", "total_workers": 0, "workers_profiled": 0},
+        {
+            "status": "partial_success",
+            "total_workers": 1,
+            "workers_profiled": 0,
+            "successful": [],
+            "failed": [{"worker": "engine", "error": "rejected"}],
+        },
+        {"status": "success", "total_workers": 2, "workers_profiled": 2},
+    ],
+)
+def test_profile_start_rejects_missing_failed_or_extra_engines(response):
+    with pytest.raises(RuntimeError, match="did not start"):
+        check_profile_started(response)
 
 
 def trace(root: Path, rank: int, events: list[dict]) -> Path:

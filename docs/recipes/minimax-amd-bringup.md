@@ -95,7 +95,8 @@ The `MiniMax TokenSpeed AMD bring-up` workflow has explicit phases:
   `benchmark-summary.json` / `.csv`. Input throughput includes cached tokens.
   Run names use `MiniMax 3.1 | MI355X | TP8 8K-1K C1-64` (or MI350X).
 - `profile`: use the benchmark server limits and precision, repeat the chat
-  correctness gate, then capture C64 with 8,192-token prompts and 5,734 shared
+  correctness gate, require the gateway to acknowledge profiling on the single
+  TP8 engine, then capture C64 with 8,192-token prompts and 5,734 shared
   prefix tokens. Warm the prefix and a 16-output-token batch first. The measured
   benchmark stays separate: profile requests generate only 32 tokens, long
   enough for 12 prefill and 12 decode forwards using `profile_by_stage`.
