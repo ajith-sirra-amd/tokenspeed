@@ -11,8 +11,11 @@ validation remain pending. MI355X validation is separate.
 - MI355X runner: `tokenspeed-mi355x-01`, custom label `mi355x`, model mount
   `/share_nfs/models`. Verify the selected checkpoint before serving.
 - The MI355X runner shares host `pit2-p03-g40` with the comparison runner
-  `mi355x-amd_pit2_01` (label `cluster:mi355x-amds-`). Schedule these
-  sequentially and verify GPU release between jobs. GitHub concurrency groups
+  `mi355x-amd_pit2_01` (label `cluster:mi355x-amds-2`). MI350X also has an
+  InferenceMAX runner named `mi355x-amd_gbt350`, label `cluster:mi350x-amds`;
+  despite its name, this host has MI350X GPUs. Schedule GPU work on each host
+  sequentially and verify GPU release between jobs. CPU-only source review
+  without device access may share a host with a GPU job. GitHub concurrency groups
   do not enforce exclusion across repositories.
 - Report measurements with the actual GPU type; the two machines have separate
   workflow concurrency groups.
@@ -93,7 +96,14 @@ The `MiniMax TokenSpeed AMD bring-up` workflow has explicit phases:
   Artifacts include
   exact client/server commands, request data, metrics snapshots and incremental
   `benchmark-summary.json` / `.csv`. Input throughput includes cached tokens.
-  Run names use `MiniMax 3.1 | MI355X | TP8 8K-1K C1-64` (or MI350X).
+  Use `benchmark_concurrencies=1,8` for a shorter comparison; the default
+  remains `1,8,16,32,64`. Every selected point still submits for five minutes.
+  `execution_mode=eager` preserves the bring-up baseline. Explicitly select
+  `execution_mode=decode_graph` to test decode replay at capture sizes
+  1/2/4/8/16/32/64 while keeping prefill eager. Model precision, NaN checks,
+  prefix workload and correctness gates stay the same. This mode is an
+  experiment until GPU correctness and throughput validation passes.
+Run names include the GPU type, selected concurrencies and execution mode.
 - `profile`: use the benchmark server limits and precision, repeat the chat
   correctness gate, require the gateway to acknowledge profiling on the single
   TP8 engine, then capture C64 with 8,192-token prompts and 5,734 shared
@@ -142,7 +152,9 @@ Setup retains `image-setup.log`, including failures before any GPU work, and
 records the base image's immutable ID and repository digests. It
 uses separate Python environments inside containers and writes the
 model cache as the runner UID. Source mounts are read-only. Only the GPU container
-named for the current run is removed on completion or cancellation. The
+named for the current run is removed on completion or cancellation. A final
+`always()` workflow step supplements the shell trap, since cancellation can
+terminate the shell before its trap finishes. The
 CPU-only downloader persists across GPU jobs under the revision-specific name
 `ts-minimax-download-ce7f4df87d2e`, with a three-hour timeout. Its script and
 completion report live in `.tokenspeed-minimax-<revision>` inside the cache.
@@ -322,3 +334,11 @@ quantization, and validates generalized SwiGLU alpha 1.702 / beta 1.0. Initial
 scope is EP=1 with tensor parallelism owned by TokenSpeed. It rejects deferred
 finalization and PDL. Runtime tests verify that MiniMax model construction
 selects this provider and preserves the checkpoint's global-scale convention.
+
+Reports persist under `$RUNNER_WORKSPACE/.minimax-results/<run-id>` on each
+host, including raw profile traces. Artifact uploads are best effort because
+the account can exhaust its Actions storage quota. Compact JSON reports also
+appear as `MINIMAX_REPORT` records in job logs; an upload failure does not
+turn a passed GPU test into a failed test, and never overrides a failed
+correctness or profiling step. Inventory-only runs may be archived locally
+and deleted from Actions after their measurements have been consumed.

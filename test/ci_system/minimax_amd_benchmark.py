@@ -38,6 +38,18 @@ PREFIX_TOKENS = 5734
 DURATION_SECONDS = 300
 
 
+def parse_concurrencies(value: str) -> tuple[int, ...]:
+    """Select unique points from the validated C1/8/16/32/64 sweep."""
+    selected = tuple(int(item) for item in value.split(","))
+    if (
+        not selected
+        or len(set(selected)) != len(selected)
+        or any(item not in CONCURRENCIES for item in selected)
+    ):
+        raise ValueError("Select unique benchmark concurrencies from 1,8,16,32,64")
+    return selected
+
+
 def cache_counters(metrics: str) -> dict[str, float]:
     """Sum admission counters; hit series appear only after a positive hit."""
     counters = {}
@@ -101,7 +113,13 @@ def benchmark_row(summary: dict, *, concurrency: int, cache_percent: float) -> d
 
 
 def benchmark_server(
-    base: str, output: Path, model_path: Path, *, hardware: str
+    base: str,
+    output: Path,
+    model_path: Path,
+    *,
+    hardware: str,
+    concurrencies: tuple[int, ...],
+    execution_mode: str,
 ) -> None:
     """Submit for five minutes per point, then drain complete 1K outputs."""
     client = "/runner-env/evalscope/bin/evalscope"
@@ -144,7 +162,8 @@ def benchmark_server(
         "output_tokens": OUTPUT_TOKENS,
         "shared_prefix_tokens": PREFIX_TOKENS,
         "shared_prefix_percent": 100 * PREFIX_TOKENS / INPUT_TOKENS,
-        "concurrencies": CONCURRENCIES,
+        "concurrencies": concurrencies,
+        "execution_mode": execution_mode,
         "submission_seconds_per_point": DURATION_SECONDS,
         "scope": "Synthetic token-ID throughput; not an accuracy measurement. Duration includes drain; input throughput includes cached tokens.",
     }
@@ -191,7 +210,7 @@ def benchmark_server(
         return cache_counters(text)
 
     rows = []
-    for concurrency in CONCURRENCIES:
+    for concurrency in concurrencies:
         directory = output / f"benchmark-c{concurrency}"
         directory.mkdir()
         command = common + [

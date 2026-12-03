@@ -83,7 +83,35 @@ def check_chat_answer(response: dict, expected: str) -> str:
     return text
 
 
-def run_smoke(cache: Path, output: Path, *, validation: str) -> None:
+def execution_args(mode: str) -> list[str]:
+    """Isolate decode replay while retaining eager prefill for this comparison."""
+    if mode == "eager":
+        return ["--enforce-eager"]
+    if mode == "decode_graph":
+        return [
+            "--disable-prefill-graph",
+            "--max-cudagraph-capture-size",
+            "64",
+            "--cudagraph-capture-sizes",
+            "1",
+            "2",
+            "4",
+            "8",
+            "16",
+            "32",
+            "64",
+        ]
+    raise ValueError(f"Unsupported execution mode: {mode}")
+
+
+def run_smoke(
+    cache: Path,
+    output: Path,
+    *,
+    validation: str,
+    execution_mode: str,
+    benchmark_concurrencies: tuple[int, ...],
+) -> None:
     mounted_model = os.environ.get("MINIMAX_MODEL_PATH")
     snapshot = (
         Path(mounted_model)
@@ -118,7 +146,7 @@ def run_smoke(cache: Path, output: Path, *, validation: str) -> None:
         "64" if validation in ("benchmark", "profile") else "8",
         "--chunked-prefill-size",
         "512",
-        "--enforce-eager",
+        *execution_args(execution_mode),
         "--allow-reload-forward",
         "--enable-nan-detection",
         "--trust-remote-code",
@@ -247,7 +275,12 @@ def run_smoke(cache: Path, output: Path, *, validation: str) -> None:
                 from test.ci_system.minimax_amd_benchmark import benchmark_server
 
                 benchmark_server(
-                    base, output, snapshot, hardware=os.environ["MINIMAX_HARDWARE"]
+                    base,
+                    output,
+                    snapshot,
+                    hardware=os.environ["MINIMAX_HARDWARE"],
+                    concurrencies=benchmark_concurrencies,
+                    execution_mode=execution_mode,
                 )
             if validation == "profile":
                 from test.ci_system.minimax_amd_profile import profile_server
@@ -264,7 +297,7 @@ def run_smoke(cache: Path, output: Path, *, validation: str) -> None:
                     "--model",
                     "minimax-m3.1-flash",
                     "--config",
-                    f"minimax-{os.environ['MINIMAX_HARDWARE'].lower()}-target-bf16kv-eager",
+                    f"minimax-{os.environ['MINIMAX_HARDWARE'].lower()}-target-bf16kv-{execution_mode}",
                     "--num-prompts",
                     "32",
                     "--concurrency",
@@ -315,12 +348,26 @@ def main() -> None:
     parser.add_argument("--cache-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
+        "--execution-mode", choices=("eager", "decode_graph"), required=True
+    )
+    from test.ci_system.minimax_amd_benchmark import parse_concurrencies
+
+    parser.add_argument(
+        "--benchmark-concurrencies", type=parse_concurrencies, required=True
+    )
+    parser.add_argument(
         "--validation",
         choices=("smoke", "accuracy", "benchmark", "profile"),
         required=True,
     )
     args = parser.parse_args()
-    run_smoke(args.cache_dir, args.output, validation=args.validation)
+    run_smoke(
+        args.cache_dir,
+        args.output,
+        validation=args.validation,
+        execution_mode=args.execution_mode,
+        benchmark_concurrencies=args.benchmark_concurrencies,
+    )
 
 
 if __name__ == "__main__":

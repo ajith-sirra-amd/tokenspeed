@@ -1,5 +1,5 @@
 name: MiniMax TokenSpeed AMD bring-up
-run-name: MiniMax 3.1 | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | ${{ fromJSON('{"inventory":"GPU check","prepare":"Setup","kernels":"Kernel tests","conversion":"Weight conversion","stack":"Stack check","experts":"Expert tests","runtime":"Runtime build","smoke":"Chat check","accuracy":"Accuracy","profile":"Profile","benchmark":"TP8 8K-1K C1-64"}')[inputs.phase || 'inventory'] }}
+run-name: MiniMax 3.1 | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | ${{ inputs.phase == 'benchmark' && format('TP8 8K-1K C{0} {1}', inputs.benchmark_concurrencies, inputs.execution_mode) || fromJSON('{"inventory":"GPU check","prepare":"Setup","kernels":"Kernel tests","conversion":"Weight conversion","stack":"Stack check","experts":"Expert tests","runtime":"Runtime build","smoke":"Chat check","accuracy":"Accuracy","profile":"Profile"}')[inputs.phase || 'inventory'] }}
 
 on:
   workflow_dispatch:
@@ -31,6 +31,17 @@ on:
         required: true
         default: lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950
         type: string
+      execution_mode:
+        description: Server execution (decode_graph keeps prefill eager)
+        required: true
+        default: eager
+        type: choice
+        options: [eager, decode_graph]
+      benchmark_concurrencies:
+        description: Comma-separated sweep points (subset of 1,8,16,32,64)
+        required: true
+        default: '1,8,16,32,64'
+        type: string
 
 permissions:
   contents: read
@@ -53,6 +64,8 @@ jobs:
       MINIMAX_HARDWARE: ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }}
       MINIMAX_RUNNER_LABEL: ${{ inputs.runner_label || 'mi350x' }}
       MINIMAX_MODEL_PATH: ${{ inputs.model_path }}
+      MINIMAX_EXECUTION_MODE: ${{ inputs.execution_mode }}
+      MINIMAX_BENCHMARK_CONCURRENCIES: ${{ inputs.benchmark_concurrencies }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -65,6 +78,7 @@ jobs:
             --output "$RUNNER_TEMP/minimax-$MINIMAX_RUNNER_LABEL-inventory.json"
       - name: Save inventory
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: minimax-${{ inputs.runner_label || 'mi350x' }}-inventory-${{ github.run_id }}
@@ -88,9 +102,36 @@ jobs:
           bash test/ci_system/minimax_amd_prepare.sh "$BRINGUP_PHASE" tests
       - name: Save preparation and kernel results
         if: always() && inputs.phase != '' && inputs.phase != 'inventory'
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: minimax-${{ inputs.runner_label || 'mi350x' }}-${{ inputs.phase }}-${{ github.run_id }}
-          path: ${{ runner.temp }}/minimax-${{ github.run_id }}
+          path: ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}
           if-no-files-found: error
           retention-days: 14
+      - name: Preserve compact reports in logs if artifact storage is unavailable
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          root = Path(os.environ['RUNNER_WORKSPACE']) / '.minimax-results' / os.environ['GITHUB_RUN_ID']
+          inventory = Path(os.environ['RUNNER_TEMP']) / f"minimax-{os.environ['MINIMAX_RUNNER_LABEL']}-inventory.json"
+          paths = [inventory] + [root / name for name in (
+              'kernel-results.json', 'chat-results.json', 'benchmark-plan.json',
+              'benchmark-summary.json', 'kernel-summary.json', 'server-command.json',
+              'profile-command.json', 'profile-start.json')]
+          for path in paths:
+              if path.is_file():
+                  print('MINIMAX_REPORT ' + json.dumps({'name': path.name, 'data': json.loads(path.read_text())}))
+          print(f'Full logs and traces remain on the runner at {root}')
+          PY
+      - name: Remove this run's container after completion or cancellation
+        if: always() && inputs.phase != 'inventory'
+        run: |
+          set -euo pipefail
+          container="ts-minimax-kernels-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if docker container inspect "$container" >/dev/null 2>&1; then
+            docker rm --force "$container"
+          fi

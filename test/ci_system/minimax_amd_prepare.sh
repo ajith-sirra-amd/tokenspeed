@@ -26,7 +26,7 @@ phase=${1:?Pass prepare, kernels, conversion, stack, experts, runtime, smoke, ac
 [[ "$phase" == prepare || "$phase" == kernels || "$phase" == conversion || "$phase" == stack || "$phase" == experts || "$phase" == runtime || "$phase" == smoke || "$phase" == accuracy || "$phase" == benchmark || "$phase" == profile ]]
 stage=${2:?Pass setup or tests}
 [[ "$stage" == setup || "$stage" == tests ]]
-result_dir="$RUNNER_TEMP/minimax-$GITHUB_RUN_ID"
+result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID"
 mkdir -p "$result_dir"
 image=${MINIMAX_IMAGE:-lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950}
 {
@@ -156,6 +156,7 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
     --mount "type=bind,src=$environment_dir,dst=/runner-env" \
     -e BRINGUP_PHASE="$phase" -e BRINGUP_STAGE="$stage" -e GITHUB_SHA -e HF_HUB_CACHE \
     -e MINIMAX_MODEL_PATH -e MINIMAX_HARDWARE \
+    -e MINIMAX_EXECUTION_MODE -e MINIMAX_BENCHMARK_CONCURRENCIES \
     -e AITER_JIT_DIR=/runner-env/aiter-jit \
     -e AITER_ROOT_DIR=/runner-env/aiter-cpp \
     -e FLYDSL_RUNTIME_CACHE_DIR=/runner-env/flydsl-cache \

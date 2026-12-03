@@ -22,9 +22,21 @@ from test.ci_system.minimax_amd_benchmark import (
     benchmark_row,
     cache_counters,
     cache_hit_percent,
+    parse_concurrencies,
 )
 
 import pytest
+
+
+def test_benchmark_subset_preserves_selected_points_and_order():
+    assert parse_concurrencies("1,8") == (1, 8)
+    assert parse_concurrencies("64,16,1") == (64, 16, 1)
+
+
+@pytest.mark.parametrize("value", ["", "1,1", "0", "128", "8,", "one"])
+def test_invalid_benchmark_selection_fails_before_workload(value):
+    with pytest.raises(ValueError):
+        parse_concurrencies(value)
 
 
 def test_cache_delta_excludes_previous_work_and_sums_ranks():
