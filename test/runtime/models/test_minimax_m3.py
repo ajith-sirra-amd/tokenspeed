@@ -498,8 +498,19 @@ def test_minimax_indexer_shards_and_replicas_match_full_heads(tp):
     torch.manual_seed(1847)
     config = _tiny_config().text_config
     heads, width = config.index_n_heads, config.index_head_dim
-    with torch.device("cuda"):
-        reference = MiniMaxM3Indexer(config, Mapping(rank=0, world_size=1)).bfloat16()
+
+    def build_indexer(rank, world_size):
+        with torch.device("cuda"):
+            indexer = MiniMaxM3Indexer(
+                config,
+                Mapping(rank=rank, world_size=world_size, attn_tp_size=world_size),
+            )
+        # Only model weights take BF16; RoPE tables must stay FP32.
+        indexer.q_norm.bfloat16()
+        indexer.k_norm.bfloat16()
+        return indexer
+
+    reference = build_indexer(0, 1)
     positions = torch.tensor([0, 1, 7, 33], device="cuda")
     query = torch.randn(4, heads * width, device="cuda", dtype=torch.bfloat16)
     key = torch.randn(4, width, device="cuda", dtype=torch.bfloat16)
@@ -507,10 +518,7 @@ def test_minimax_indexer_shards_and_replicas_match_full_heads(tp):
     local_heads = max(1, heads // tp)
     replicas = max(1, tp // heads)
     for rank in range(tp):
-        with torch.device("cuda"):
-            indexer = MiniMaxM3Indexer(
-                config, Mapping(rank=rank, world_size=tp, attn_tp_size=tp)
-            ).bfloat16()
+        indexer = build_indexer(rank, tp)
         first_head = (rank // replicas) * local_heads
         local_query = (
             query.view(4, heads, width)[:, first_head : first_head + local_heads]

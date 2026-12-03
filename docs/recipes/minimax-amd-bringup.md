@@ -210,6 +210,8 @@ that rejected four index heads across eight ranks, although the fused projection
 already replicates index-query heads with KV heads. The indexer's local head
 geometry now follows that replication. Tests compare TP1/2/4/8 norm/RoPE outputs
 with the unsharded indexer and check projection sharding across those replicas.
+The GPU indexer test keeps the RoPE table in FP32 while casting only its norm
+weights to BF16, matching the attention-prologue precision contract.
 
 The experimental AITER adapter retains explicit shuffle metadata, converts the
 checkpoint's independent gate/up scales, uses MXFP8 dynamic activation
