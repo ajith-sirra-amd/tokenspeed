@@ -77,6 +77,7 @@ def main() -> None:
             [sys.executable, __file__, "--child", "--output", str(args.output)],
             stdout=log,
             stderr=subprocess.STDOUT,
+            env=dict(os.environ, ROCP_TOOL_ATTACH="1"),
         )
         try:
             deadline = time.monotonic() + 60

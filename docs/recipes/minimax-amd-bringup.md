@@ -372,3 +372,5 @@ against its own small Torch/Triton workload. It requires nonempty kernel CSV
 output before that collector can be used for a full model profile. This debug
 container permits ptrace within its own PID namespace; it does not attach to
 other jobs. The earlier Torch probe remains available as a diagnostic script.
+The probe child starts with `ROCP_TOOL_ATTACH=1`, which enables the SDK's
+attachment thread before HIP initialization.
