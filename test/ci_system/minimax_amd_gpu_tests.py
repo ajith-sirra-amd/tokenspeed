@@ -119,7 +119,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
         "--phase",
-        choices=("prepare", "kernels", "conversion", "experts"),
+        choices=("prepare", "kernels", "conversion", "experts", "runtime"),
         required=True,
     )
     args = parser.parse_args()
@@ -183,6 +183,13 @@ def main() -> None:
             ),
             SUITES[6],
             ("expert-conversion", ["ops/test_nvfp4_to_mxfp8.py"]),
+        ]
+    if args.phase == "runtime":
+        suites = [
+            (
+                "runtime-model",
+                [str(Path("test/runtime/models/test_minimax_m3.py").resolve())],
+            ),
         ]
     lanes = [suites[i :: len(eligible)] for i in range(len(eligible))]
     with ThreadPoolExecutor(max_workers=len(eligible)) as pool:

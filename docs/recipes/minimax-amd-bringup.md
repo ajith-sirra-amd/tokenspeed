@@ -50,8 +50,9 @@ The `MiniMax TokenSpeed MI350X bring-up` workflow has explicit phases:
   MiniMax's full 128-expert bank. Artifacts retain the installed AITER API sources
   to distinguish adapter bugs from dependency-version differences.
 - `runtime`: build and install TokenSpeed and its native engine from the
-  dispatched source commit in the selected AITER image, then check the CLI and
-  MiniMax model import. It does not launch a model or allocate GPUs.
+  dispatched source commit in the selected AITER image, check the CLI, then
+  run MiniMax model-construction tests with an available GPU. It does not load
+  the full checkpoint or serve requests.
 
 Dispatch `prepare` on branch `minimax-mi350x`. The optional image input selects
 an existing local image; the workflow never silently pulls another stack. The preparation script resolves

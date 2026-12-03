@@ -55,8 +55,8 @@ jobs:
           MINIMAX_IMAGE: ${{ inputs.image }}
         run: |
           bash test/ci_system/minimax_amd_prepare.sh "$BRINGUP_PHASE" setup
-      - name: Validate MiniMax GPU kernels
-        if: inputs.phase != '' && inputs.phase != 'inventory' && inputs.phase != 'stack' && inputs.phase != 'runtime'
+      - name: Validate MiniMax kernels and model construction
+        if: inputs.phase != '' && inputs.phase != 'inventory' && inputs.phase != 'stack'
         timeout-minutes: 35
         env:
           BRINGUP_PHASE: ${{ inputs.phase }}

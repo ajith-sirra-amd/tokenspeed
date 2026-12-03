@@ -57,6 +57,5 @@ WORKSPACE=/runtime-src bash test/ci_system/install_tokenspeed_engine.sh
 python -m pip install --no-build-isolation ./python
 python -m pip freeze > /results/runtime-packages.txt
 ts serve --help > /results/serve-help.txt
-python -c 'from tokenspeed.runtime.models.minimax_m3 import MiniMaxM3SparseForConditionalGeneration; print(MiniMaxM3SparseForConditionalGeneration.__name__)'
 printf '%s\n' "$GITHUB_SHA" > /runner-env/runtime-source-commit
-echo 'Runtime installation and MiniMax model import passed; inference is not yet validated.'
+echo 'Runtime installation and CLI passed; model construction requires the GPU validation step.'
