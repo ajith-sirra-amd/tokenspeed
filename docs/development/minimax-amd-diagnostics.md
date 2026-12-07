@@ -117,6 +117,20 @@ The command retains AgentX's scenario defaults: streaming chat, server token
 counts, trace delays, subagent fan-out, first-turn prefix cache busting, and ten
 warmup requests per lane. It does not shorten, truncate, or substitute the
 corpus. Warmup and drain add time beyond the one-hour measurement window.
+At C64 the cache-pressure budget is 640 requests in addition to snapshot
+primers. The stock 1,800-second warmup grace limits the drain after sending;
+it is not a wall-clock cap on the entire count-based warmup. The client wrapper
+has a separate 9,000-second deadline.
+
+Every 30 seconds the wrapper prints new client log output and selected server
+request/token counters, and appends a timestamped `agentic-progress.jsonl`
+record. An unavailable metrics endpoint is recorded as a telemetry error, not
+as zero throughput or a benchmark failure. These lifetime counters include
+warmup and are diagnostic only; use the final profiling-window export for
+throughput comparisons. The full client log is preserved, even when a verbose
+interval exceeds the 16 KiB console-tail limit. Observations do not change
+AgentX's warmup, request schedule, or measured window.
+
 The served model name and local tokenizer path differ from a remote service;
 tokenizer file hashes and the resolved client and server commands are saved.
 
