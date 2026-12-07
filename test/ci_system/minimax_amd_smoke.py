@@ -170,7 +170,12 @@ def run_smoke(
     prefill_chunk_size: int,
     benchmark_concurrencies: tuple[int, ...],
     tp: int,
+    host_cache_io: str,
 ) -> None:
+    if host_cache_io not in ("direct", "kernel"):
+        raise ValueError(f"Unsupported host-cache IO: {host_cache_io}")
+    if host_cache_io == "kernel" and validation not in ("agentic_paths", "agentic"):
+        raise ValueError("Host-cache kernel IO requires an agentic validation phase")
     mounted_model = os.environ.get("MINIMAX_MODEL_PATH")
     snapshot = (
         Path(mounted_model)
@@ -252,7 +257,7 @@ def run_smoke(
                         "--kvstore-ratio",
                         "4",
                         "--kvstore-io-backend",
-                        "direct",
+                        host_cache_io,
                         "--kvstore-write-policy",
                         "write_through",
                     ]
@@ -264,11 +269,16 @@ def run_smoke(
                 "8081",
             ]
         )
+    if validation == "agentic_paths":
+        command.append("--enable-async-logging")
     (output / "server-command.json").write_text(json.dumps(command, indent=2))
     started = time.monotonic()
     base = "http://127.0.0.1:8080"
     with (output / "server.log").open("w") as log:
         environment = dict(os.environ)
+        if validation == "agentic_paths":
+            environment["TOKENSPEED_CACHE_EVENT_LOG"] = "1"
+            environment["TOKENSPEED_CACHE_EVENT_INSTANCE"] = f"minimax-{host_cache_io}"
         if validation in ("paths", "long_context", "agentic_paths"):
             # Match the upstream model-CI checks: no forward-path host syncs
             # or repeated JIT specialization after server startup.
@@ -295,6 +305,8 @@ def run_smoke(
                         "TOKENSPEED_KERNEL_PROFILE_DATA",
                         "TOKENSPEED_KERNEL_PROFILE_BACKEND",
                         "TOKENSPEED_KERNEL_PROFILE_OUTPUT_FORMAT",
+                        "TOKENSPEED_CACHE_EVENT_LOG",
+                        "TOKENSPEED_CACHE_EVENT_INSTANCE",
                     )
                 },
                 indent=2,
@@ -477,6 +489,7 @@ def main() -> None:
     parser.add_argument("--decoding", choices=("target", "dspark"), required=True)
     parser.add_argument("--cache-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--host-cache-io", choices=("direct", "kernel"), required=True)
     parser.add_argument(
         "--prefill-chunk-size", type=int, choices=(512, 1024, 2048), required=True
     )
@@ -517,6 +530,7 @@ def main() -> None:
         prefill_chunk_size=args.prefill_chunk_size,
         benchmark_concurrencies=args.benchmark_concurrencies,
         tp=args.tensor_parallel_size,
+        host_cache_io=args.host_cache_io,
     )
 
 

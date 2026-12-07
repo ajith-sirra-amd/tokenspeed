@@ -378,6 +378,8 @@ def main() -> None:
                     os.environ["MINIMAX_EXECUTION_MODE"],
                     "--prefill-chunk-size",
                     os.environ["MINIMAX_PREFILL_CHUNK_SIZE"],
+                    "--host-cache-io",
+                    os.environ["MINIMAX_HOST_CACHE_IO"],
                     "--tensor-parallel-size",
                     os.environ["MINIMAX_TP"],
                     "--benchmark-concurrencies",

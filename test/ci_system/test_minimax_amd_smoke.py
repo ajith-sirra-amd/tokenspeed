@@ -25,6 +25,32 @@ from test.ci_system.minimax_amd_smoke import check_chat_answer, check_completion
 import pytest
 
 
+@pytest.mark.parametrize(
+    "validation,backend,message",
+    [
+        ("agentic_paths", "invalid", "Unsupported host-cache IO"),
+        ("paths", "kernel", "requires an agentic validation phase"),
+    ],
+)
+def test_rejects_invalid_or_unused_host_cache_backend(
+    tmp_path, validation, backend, message
+):
+    from test.ci_system.minimax_amd_smoke import run_smoke
+
+    with pytest.raises(ValueError, match=message):
+        run_smoke(
+            tmp_path,
+            tmp_path,
+            validation=validation,
+            decoding="dspark",
+            execution_mode="full_graph",
+            prefill_chunk_size=1024,
+            benchmark_concurrencies=(8, 64),
+            tp=4,
+            host_cache_io=backend,
+        )
+
+
 def response(text, prompt_tokens, completion_tokens):
     return {
         "choices": [{"text": text}],

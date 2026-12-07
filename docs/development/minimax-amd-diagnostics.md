@@ -71,6 +71,21 @@ reported prompt length for truncation. JIT and data-plane sync guards remain
 enabled. This is a prerequisite for full-context replay, not an agentic
 throughput measurement or a comprehensive retrieval evaluation.
 
+The host-cache experiment accepts `host_cache_io=direct` or `kernel` for
+`agentic_paths` and `agentic`. Direct IO copies DMA ranges. Kernel IO asks the
+existing transfer layer to resolve mapped-host Triton access; unsupported mapped
+access can resolve to DMA, so the requested CLI value alone is not proof of the
+executed backend. `agentic_paths` also enables asynchronous cache event logging.
+Preserve `[cache-event]` records from every rank, especially
+`prefix_load_completed` and its `h2d_batch_timing`, and reject observation loss
+before attributing latency to transfers. Both modes use the same event logging.
+The throughput phase leaves that diagnostic logging off.
+
+Compare transfer timings only after correct million-token retrieval and host
+reuse pass. Copy-stream duration can include stalls between submissions; it is
+not an isolated link-bandwidth measurement. On AMD, layer readiness uses events;
+the mapped-host copy path does not enable NVIDIA-only device-ready flags.
+
 ### Stock AgentX replay
 
 After million-token retrieval and Host L2 checks pass, `agentic` runs the stock

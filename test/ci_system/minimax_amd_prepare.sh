@@ -161,7 +161,7 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
     -e BRINGUP_PHASE="$phase" -e BRINGUP_STAGE="$stage" -e GITHUB_SHA -e HF_HUB_CACHE \
     -e MINIMAX_MODEL_PATH -e MINIMAX_HARDWARE \
     -e MINIMAX_EXECUTION_MODE -e MINIMAX_BENCHMARK_CONCURRENCIES \
-    -e MINIMAX_TP -e MINIMAX_DECODING -e MINIMAX_PREFILL_CHUNK_SIZE \
+    -e MINIMAX_TP -e MINIMAX_DECODING -e MINIMAX_PREFILL_CHUNK_SIZE -e MINIMAX_HOST_CACHE_IO \
     -e AITER_JIT_DIR=/runner-env/aiter-jit \
     -e AITER_ROOT_DIR=/runner-env/aiter-cpp \
     -e FLYDSL_RUNTIME_CACHE_DIR=/runner-env/flydsl-cache \
