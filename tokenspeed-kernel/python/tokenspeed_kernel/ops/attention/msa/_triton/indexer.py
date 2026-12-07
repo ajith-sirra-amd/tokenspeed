@@ -146,8 +146,7 @@ def _prefill_block_score_kernel(
     block_table_row = block_table + request.to(tl.int64) * stride_bt_b
 
     # Each partition owns disjoint score columns; no partial reductions or
-    # atomic writes are needed. The ordinary two-dimensional launch still
-    # uses one partition. Extra partitions are currently an isolated probe.
+    # atomic writes are needed. A two-dimensional launch uses one partition.
     for block in tl.range(block_start, block_end):
         key_start = block * BLOCK_K
         page = tl.load(block_table_row + block).to(tl.int64)
@@ -536,9 +535,14 @@ def minimax_indexer(
             device=index_q.device,
         )
         block_q = 64
-        _prefill_block_score_kernel[
-            (triton.cdiv(int(max_query_len), block_q), batch * num_heads)
-        ](
+        # The gfx950 long-context probe measured 64 partitions faster than
+        # 1/2/4/16 with unchanged scores. Bound by available score columns;
+        # each program further clips its work to the device-visible prefix.
+        partitions = min(64, max_blocks) if current_platform().is_cdna4 else 1
+        grid = (triton.cdiv(int(max_query_len), block_q), batch * num_heads)
+        if partitions != 1:
+            grid += (partitions,)
+        _prefill_block_score_kernel[grid](
             index_q,
             cache_pages,
             scores,

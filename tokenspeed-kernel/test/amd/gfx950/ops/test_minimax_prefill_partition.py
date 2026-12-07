@@ -18,7 +18,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Score-preserving prefill partition probe; serving still uses one partition."""
+"""Score-preserving prefill partition checks, including the public indexer."""
 
 import json
 import math
@@ -31,6 +31,7 @@ import torch
 from tokenspeed_kernel.ops.attention.dsa.triton import _topk_with_padding
 from tokenspeed_kernel.ops.attention.msa._triton.indexer import (
     _prefill_block_score_kernel,
+    minimax_indexer,
 )
 from utils import assert_no_triton_compile, is_cdna4
 
@@ -274,3 +275,69 @@ def test_prefill_partition_scores_graph_and_timing(name):
         )
     finally:
         torch.backends.cuda.matmul.allow_tf32 = old_tf32
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["cold_2048", "ragged", "long_128k", "long_512k", "heads4_128k", "ragged_c64"],
+)
+def test_public_prefill_indexer_matches_single_partition(name):
+    """Exercise cache writes, partition selection and top-k under graph replay."""
+    torch.manual_seed(4378)
+    case = make_inputs(name)
+    slots = []
+    for row, (prefix, count) in enumerate(
+        zip(case.prefix_lengths, case.query_lengths, strict=True)
+    ):
+        positions = torch.arange(prefix, prefix + count, device="cuda")
+        pages = case.table[row, positions // 128].long()
+        slots.append(pages * 128 + positions % 128)
+    slots = torch.cat(slots).int()
+    new_keys = torch.randn(
+        case.query.shape[0], 128, device="cuda", dtype=torch.bfloat16
+    )
+    reference_cache = case.cache.clone()
+    scores = torch.empty(
+        *case.query.shape[:2], case.table.shape[1], device="cuda", dtype=torch.float32
+    )
+
+    def selected():
+        return minimax_indexer(
+            case.query,
+            new_keys,
+            case.cache.view(-1, 128),
+            slots,
+            case.table,
+            case.lengths,
+            topk=16,
+            scale=128**-0.5,
+            init_blocks=1,
+            local_blocks=2,
+            cu_seqlens_q=case.cumulative,
+            prefix_lens=case.prefixes,
+            max_query_len=max(case.query_lengths),
+            max_blocks=case.table.shape[1],
+            enable_pdl=False,
+        )
+
+    def check(actual):
+        reference_cache.view(-1, 128).index_copy_(0, slots.long(), new_keys)
+        case.launch(scores, 1, cache=reference_cache)
+        expected = _topk_with_padding(
+            scores.flatten(0, 1), 16, seq_lens=None, enable_pdl=False
+        ).view_as(actual)
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+        torch.testing.assert_close(
+            case.cache, reference_cache, rtol=0, atol=0, equal_nan=True
+        )
+
+    check(selected())
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        actual = selected()
+    with assert_no_triton_compile(_prefill_block_score_kernel):
+        for _ in range(3):
+            case.query.normal_()
+            new_keys.normal_()
+            graph.replay()
+            check(actual)

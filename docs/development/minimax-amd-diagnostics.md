@@ -49,14 +49,25 @@ Torch event API can include GPU annotations; count only trace events with
 `cat=kernel` when reporting the number of GPU kernels.
 
 The experimental `kernels` phase on the prefill-partition branch checks the
-MiniMax BF16 index scorer with 1, 2, 4, 16 and 64 key-block partitions. Serving
-continues to launch one partition. The probe requires exact score and selected
+MiniMax BF16 index scorer with 1, 2, 4, 16 and 64 key-block partitions. The probe
+requires exact score and selected
 block agreement, an independent FP32 oracle, changing query/page/length inputs
 under graph replay, and no new specialization when the partition count changes.
 It covers ragged/empty requests, one/four heads, 128K/512K histories and a cache
 page address beyond the int32 element range. Long-history cases also rotate over
 at least 512 MiB of cache addresses for interleaved isolated timings. These
 measurements are diagnostics and do not establish serving throughput.
+
+The serving experiment selects up to 64 partitions on gfx950, capped by the
+number of score columns. Other platforms retain the two-dimensional launch.
+The measured one-head Q1024/128K-prefix case improved from 1247 to 73 µs;
+the 512K-prefix and four-head cases also favored 64 partitions. The control
+uses one partition of the modified kernel, so these isolated timings do not
+establish a serving gain over the parent. Six public-indexer tests compare
+cache writes and selected blocks with the one-partition reference, including
+three graph replays with changing queries and new keys. The `paths` phase runs
+these alongside the BF16/FP8 sparse-attention reference tests before serving.
+Full GSM8K, retrieval, a fresh profile and end-to-end performance remain gates.
 
 Context partitioning is established work. Related AITER operators include
 [#5788](https://github.com/ROCm/aiter/pull/5788) (decode) and

@@ -371,6 +371,17 @@ def main() -> None:
             ),
         ]
         suites = model_suites if args.phase == "runtime" else suites + model_suites
+    if args.phase == "paths":
+        suites += SUITES[1:3] + [
+            (
+                "msa-prefill-partition-serving",
+                [
+                    "amd/gfx950/ops/test_minimax_prefill_partition.py",
+                    "-k",
+                    "public_prefill_indexer",
+                ],
+            )
+        ]
     if (
         args.phase == "agentic_paths"
         and os.environ["MINIMAX_HOST_CACHE_IO"] == "kernel"
