@@ -1,5 +1,17 @@
 # MiniMax AMD execution diagnostics
 
+The `minimax-amd-index-storage` experiment explicitly adds
+`--msa-index-cache-dtype fp8_e4m3` to the existing FP8-main-KV server command.
+It keeps the original index work assignment, PF1024, MXFP8 experts and DSpark
+so index precision is the variable. Omitting the new option elsewhere retains
+the model's index dtype. The operator casts match the separately validated
+BF16/FP8 arithmetic and graph probe. The harness also runs real cache-plan and
+pool tests, plus six memory release/resume cycles for each index dtype before
+serving. Main K/V dtype and bytes must remain unchanged; FP8 index payload is
+half the BF16 payload. Model accuracy, long-context retrieval and Host-cache
+reuse require separate qualification. Do not infer a throughput gain or a
+full-model FP8-index accuracy pass from the arithmetic probe.
+
 The manual MiniMax AMD validation workflow accepts `decoding=target` or
 `decoding=dspark`. DSpark uses the pinned checkpoint's `dspark/` directory,
 three draft tokens, and greedy target verification. The same serving harness

@@ -458,5 +458,5 @@ def index_k_field(config, rows: int, layer_id: int) -> CacheFieldSpec:
         f"layer.{layer_id}.index_k",
         f"layer.{layer_id}.index_k",
         (rows, spec.index_head_dim),
-        cache_dtype_name(config.dtype),
+        cache_dtype_name(spec.index_cache_dtype),
     )

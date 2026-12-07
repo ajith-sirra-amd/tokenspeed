@@ -182,6 +182,8 @@ def _msa_server_args(**overrides) -> SimpleNamespace:
     args = dict(
         device="cuda",
         kv_cache_dtype="fp8_e4m3",
+        msa_index_cache_dtype=None,
+        numerics="auto",
         kv_cache_quant_method="none",
         speculative_algorithm=None,
         speculative_num_draft_tokens=1,
@@ -209,8 +211,9 @@ def test_msa_config_kv_cache_dtype_guards() -> None:
 
     config = MSAConfig.generate(_msa_server_args(), model_config)
     assert config.kv_cache_dtype is torch.float8_e4m3fn
-    # The index side cache stays in model dtype regardless of kv_cache_dtype.
+    # Omission preserves the existing index precision independently of main KV.
     assert config.dtype is torch.bfloat16
+    assert config.component(MSAConfig).index_cache_dtype is torch.bfloat16
 
     with pytest.raises(ValueError, match="mxfp8"):
         MSAConfig.generate(_msa_server_args(kv_cache_dtype="mxfp8"), model_config)
