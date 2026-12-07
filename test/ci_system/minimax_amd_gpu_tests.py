@@ -322,6 +322,25 @@ def main() -> None:
             SUITES[6],
             ("expert-conversion", ["ops/test_nvfp4_to_mxfp8.py"]),
         ]
+    if args.phase == "experts":
+        probe = "amd/gfx950/ops/moe/test_minimax_native_nvfp4_probe.py"
+        suites = [
+            (
+                f"nvfp4-{scale}-{shape}",
+                [f"{probe}::test_native_arithmetic_and_graph[{scale}-{shape}]", "-s"],
+            )
+            for scale in ("low", "high")
+            for shape in (
+                "tp4_small",
+                "tp4_decode",
+                "tp8_decode",
+                "tp4_prefill",
+                "tp8_prefill",
+            )
+        ]
+        suites.append(
+            ("nvfp4-lifecycle", [f"{probe}::test_native_release_resume", "-s"])
+        )
     if args.phase in (
         "runtime",
         "smoke",

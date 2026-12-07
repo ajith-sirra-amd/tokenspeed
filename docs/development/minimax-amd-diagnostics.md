@@ -135,3 +135,36 @@ gate. The raw AgentX export remains authoritative for replay coverage, branch
 statistics and warmup. Inspect the actual workload, cache traffic, weight/KV
 precision and speculative acceptance before comparing throughput between
 servers; matching a client command alone does not make these settings equal.
+
+### Isolated native NVFP4 expert probe
+
+On `minimax-amd-nvfp4-probe`, the existing `experts` phase tests the upstream
+gfx950 native-NVFP4 implementation from
+[AITER #7606](https://github.com/ROCm/aiter/pull/7606). It is pinned to AITER
+`22c18880b95c44a3bfdebdf4ab2dd9e7b15eb861` and uses a separate environment and
+compilation cache. Source imports use AITER's AOT import mode so this experiment
+can call the required HIP op without importing unrelated expert backends.
+The working serving dependency is not replaced. No serving provider is added.
+
+Preparation records the exact dependency revision and creates a probe-only
+dispatch CSV selecting the existing deterministic stage-2 reduction kernels.
+The stock BF16 table uses atomics; the FlyDSL force-reduce flag does not select
+these HIP kernels. TP8's explicit 2048-row case uses the BF16-input variant of
+its existing 1024-row stage-1 tile. Historical timing columns are removed from
+the generated CSV because they do not describe the selected variants.
+
+Ten arithmetic cases cover TP4/TP8 expert dimensions, small decode, 256-row
+decode and 2048-row prefill, each at low and high activation magnitudes. They
+use nonzero packed E2M1 weights, E4M3 block scales, distinct gate/up global
+multipliers and externally supplied routes. An independent FP32 reference
+includes the op's F16 input/intermediate rounding and MiniMax's alpha 1.702,
+clamp 7 and beta 1. Each case replays a graph three times with changed inputs,
+expert IDs and weights, including unnormalized routing weights.
+
+A separate subprocess checks CPU-backed persistent allocations through three
+release/resume cycles at each of four batch sizes, including large-batch sort
+and workspace growth. It requires zero ordinary Torch allocator segments after
+release, unchanged persistent addresses/data and unchanged resumed outputs.
+These are dependency building-block checks; they do not establish full-model
+accuracy, runtime integration or end-to-end performance. Credit the upstream
+kernel authors when reporting them.

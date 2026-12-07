@@ -131,6 +131,10 @@ download_status() {
 
 # The runtime layer adds CPU headers only; reuse its exact GPU base environment.
 environment_dir="$RUNNER_WORKSPACE/.minimax-env-${base_image_id#sha256:}"
+if [[ "$phase" == experts ]]; then
+    # Keep this upstream dependency probe out of the validated serving stack.
+    environment_dir+="-native-nvfp4-22c18880b95c"
+fi
 mkdir -p "$environment_dir"
 source_mount=()
 if [[ "$phase" == runtime || "$phase" == smoke || "$phase" == accuracy || "$phase" == benchmark || "$phase" == paths || "$phase" == profile || "$phase" == long_context || "$phase" == agentic_paths || "$phase" == agentic ]]; then
@@ -187,6 +191,25 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
     fi
     source /runner-env/kernel/bin/activate
     python -c "import torch; print(\"Inherited Torch:\", torch.__version__, torch.version.hip)"
+    if [[ "$BRINGUP_PHASE" == experts ]]; then
+        aiter_source=/runner-env/native-aiter
+        if [[ "$BRINGUP_STAGE" == setup && ! -d "$aiter_source/.git" ]]; then
+            git init "$aiter_source"
+            git -C "$aiter_source" remote add origin https://github.com/ROCm/aiter.git
+            git -C "$aiter_source" sparse-checkout init --cone
+            git -C "$aiter_source" sparse-checkout set aiter csrc/include \
+                csrc/kernels/nvfp4_moe csrc/py_itfs_cu csrc/pybind
+            timeout 600 git -C "$aiter_source" fetch --depth=1 --filter=blob:none \
+                origin 22c18880b95c44a3bfdebdf4ab2dd9e7b15eb861
+            timeout 600 git -C "$aiter_source" checkout --detach FETCH_HEAD
+        fi
+        python test/ci_system/minimax_amd_nvfp4_setup.py \
+            --source "$aiter_source" --output /results
+        export PYTHONPATH="$aiter_source:$PYTHONPATH"
+        export AITER_META_DIR="$aiter_source" AITER_AOT_IMPORT=1
+        export AITER_ENABLE_EXPERIMENTAL=1 AITER_MAX_JOBS=16 GPU_ARCHS=gfx950
+        export AITER_CONFIG_MOE_NVFP4=/results/nvfp4-deterministic.csv
+    fi
     if [[ "$BRINGUP_STAGE" == setup ]]; then
         export PIP_CACHE_DIR=/runner-env/pip-cache
         timeout 1200 python -m pip install "pytest>=9" packaging psutil einops \

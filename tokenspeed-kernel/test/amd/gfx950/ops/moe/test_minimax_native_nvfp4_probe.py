@@ -1,0 +1,261 @@
+# Copyright (c) 2026 LightSeek Foundation
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+"""Isolated native-NVFP4 arithmetic and lifecycle checks using upstream AITER.
+
+AITER #7606 owns these kernels. This probe validates the contracts needed by
+TokenSpeed; it does not register a serving provider or measure throughput.
+"""
+
+from __future__ import annotations
+
+import gc
+import importlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import torch
+from utils import is_cdna4
+
+if not is_cdna4():
+    pytest.skip("gfx950 is required", allow_module_level=True)
+
+# Missing the pinned dependency must fail this experiment, not report a skip.
+from aiter.ops.moe_nvfp4 import NvFp4MoeWeights, moe_nvfp4
+
+SHAPES = {
+    "tp4_small": (768, 1),
+    "tp4_decode": (768, 256),
+    "tp8_decode": (384, 256),
+    "tp4_prefill": (768, 2048),
+    "tp8_prefill": (384, 2048),
+}
+HIDDEN, EXPERTS, TOPK = 6144, 128, 4
+
+
+def _raw_weights(intermediate):
+    def packed(rows, columns):
+        return torch.randint(
+            0, 256, (EXPERTS, rows, columns // 2), device="cuda", dtype=torch.uint8
+        )
+
+    def scales(rows, columns):
+        return torch.randint(
+            0x3F, 0x7F, (EXPERTS, rows, columns // 16), device="cuda", dtype=torch.uint8
+        )
+
+    return (
+        packed(2 * intermediate, HIDDEN),
+        scales(2 * intermediate, HIDDEN),
+        packed(HIDDEN, intermediate),
+        scales(HIDDEN, intermediate),
+        torch.linspace(5e-5, 2e-4, EXPERTS * 2, device="cuda").reshape(EXPERTS, 2),
+        torch.linspace(7e-5, 1.8e-4, EXPERTS, device="cuda"),
+    )
+
+
+def _inputs(tokens, scale):
+    x = (torch.randn(tokens, HIDDEN, device="cuda") * scale).bfloat16()
+    ids = torch.rand(tokens, EXPERTS, device="cuda").topk(TOPK, dim=-1).indices.int()
+    routes = torch.rand(tokens, TOPK, device="cuda")
+    routes /= routes.sum(dim=-1, keepdim=True)
+    return x, ids, routes
+
+
+def _decode(packed, scales, multiplier):
+    # Independent E2M1 decoding, with the low nibble representing the first K.
+    table = torch.tensor(
+        [0, 0.5, 1, 1.5, 2, 3, 4, 6, 0, -0.5, -1, -1.5, -2, -3, -4, -6], device="cuda"
+    )
+    codes = torch.stack((packed & 15, packed >> 4), dim=-1).long()
+    values = table[codes].reshape(packed.shape[0], packed.shape[1] * 2)
+    blocks = scales.view(torch.float8_e4m3fn).float().repeat_interleave(16, dim=-1)
+    return values * blocks * multiplier
+
+
+def _reference(x, raw, ids, routes):
+    w13, s13, w2, s2, g13, g2 = raw
+    intermediate = w13.shape[1] // 2
+    result = torch.zeros_like(x, dtype=torch.float32)
+    xf = x.half().float()
+    for expert in range(EXPERTS):
+        tokens, slots = (ids == expert).nonzero(as_tuple=True)
+        if not tokens.numel():
+            continue
+        gate = (
+            xf[tokens]
+            @ _decode(
+                w13[expert, :intermediate], s13[expert, :intermediate], g13[expert, 0]
+            ).T
+        )
+        up = (
+            xf[tokens]
+            @ _decode(
+                w13[expert, intermediate:], s13[expert, intermediate:], g13[expert, 1]
+            ).T
+        )
+        gate = gate.clamp(max=7)
+        up = up.clamp(-7, 7)
+        activation = (gate * torch.sigmoid(1.702 * gate) * (up + 1)).half().float()
+        contribution = activation @ _decode(w2[expert], s2[expert], g2[expert]).T
+        result.index_add_(0, tokens, contribution * routes[tokens, slots, None])
+    return result
+
+
+def _check(actual, expected):
+    assert torch.isfinite(actual).all()
+    rms = expected.square().mean(-1, keepdim=True).sqrt().clamp_min(1e-8)
+    torch.testing.assert_close(
+        actual.float() / rms, expected / rms, rtol=0.01, atol=0.015
+    )
+    print(
+        json.dumps(
+            {
+                "normalized_rms_error": (
+                    (actual.float() - expected).square().mean().sqrt()
+                    / expected.square().mean().sqrt()
+                ).item()
+            }
+        ),
+        flush=True,
+    )
+
+
+def _assert_reduce(weights, tokens):
+    # Inspect the actual selected kernel, rather than assuming an environment
+    # variable intended for FlyDSL also controls this HIP implementation.
+    native = importlib.import_module("aiter.ops.moe_nvfp4")
+    fallback = native.uses_fallback(tokens, TOPK, EXPERTS)
+    first, second = native._pick(weights, tokens, TOPK, "bf16", fallback)
+    assert second["reduce"], second["name"]
+    print(
+        json.dumps(
+            {
+                "tokens": tokens,
+                "stage1": first["name"],
+                "stage2": second["name"],
+                "fallback": fallback,
+            }
+        ),
+        flush=True,
+    )
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("scale", [0.1, 3.0], ids=["low", "high"])
+def test_native_arithmetic_and_graph(shape, scale):
+    torch.manual_seed(9197)
+    intermediate, tokens = SHAPES[shape]
+    raw = _raw_weights(intermediate)
+    weights = NvFp4MoeWeights(*raw)
+    x, ids, routes = _inputs(tokens, scale)
+    actual = moe_nvfp4(weights, x, ids, routes)
+    _assert_reduce(weights, tokens)
+    _check(actual, _reference(x, raw, ids, routes))
+    torch.cuda.synchronize()
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        captured = moe_nvfp4(weights, x, ids, routes)
+    for replay in range(3):
+        next_x, next_ids, next_routes = _inputs(tokens, scale)
+        # Routes are supplied, not normalized again by the expert kernel.
+        next_routes *= 1.7 if replay == 1 else 1.0
+        x.copy_(next_x)
+        ids.copy_(next_ids)
+        routes.copy_(next_routes)
+        graph.replay()
+        eager = moe_nvfp4(weights, x, ids, routes)
+        torch.cuda.synchronize()
+        torch.testing.assert_close(captured, eager, rtol=0, atol=0)
+        _check(captured, _reference(x, raw, ids, routes))
+
+
+def _lifecycle():
+    from torch_memory_saver import TorchMemorySaver
+
+    torch.manual_seed(6127)
+    saver = TorchMemorySaver()
+    with saver.region(tag="weights", enable_cpu_backup=True):
+        weights = NvFp4MoeWeights(*_raw_weights(384))
+        cases = [_inputs(tokens, 0.1) for tokens in (1, 17, 256, 2048)]
+    persistent = [
+        weights.w13,
+        weights.w2,
+        weights.s13,
+        weights.s2,
+        weights.g13,
+        weights.g2,
+    ]
+    persistent += [tensor for case in cases for tensor in case]
+    pointers = [tensor.data_ptr() for tensor in persistent]
+    snapshots = [tensor.cpu() for tensor in persistent]
+    for x, ids, routes in cases:
+        expected = moe_nvfp4(weights, x, ids, routes).cpu()
+        _assert_reduce(weights, x.shape[0])
+        for cycle in range(3):
+            gc.collect()
+            torch.cuda.synchronize()
+            torch.cuda.empty_cache()
+            saver.pause(tag="weights")
+            torch.cuda.empty_cache()
+            ordinary_bytes = sum(
+                segment["total_size"]
+                for segment in torch.cuda.memory_snapshot()
+                if segment["device"] == torch.cuda.current_device()
+                and tuple(segment["segment_pool_id"]) == (0, 0)
+            )
+            assert ordinary_bytes == 0, ordinary_bytes
+            saver.resume(tag="weights")
+            for tensor, pointer, snapshot in zip(persistent, pointers, snapshots):
+                assert tensor.data_ptr() == pointer
+                torch.testing.assert_close(tensor.cpu(), snapshot, rtol=0, atol=0)
+            actual = moe_nvfp4(weights, x, ids, routes).cpu()
+            torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+            print(
+                json.dumps(
+                    {
+                        "tokens": x.shape[0],
+                        "cycle": cycle,
+                        "ordinary_allocator_bytes": ordinary_bytes,
+                    }
+                ),
+                flush=True,
+            )
+
+
+def test_native_release_resume():
+    import torch_memory_saver
+
+    source = (
+        "import sys,runpy; "
+        f"sys.path.insert(0, {str(Path(__file__).resolve().parents[4])!r}); "
+        f"runpy.run_path({__file__!r})['_lifecycle']()"
+    )
+    with torch_memory_saver.configure_subprocess():
+        subprocess.run(
+            [sys.executable, "-c", source],
+            check=True,
+            timeout=1200,
+            env=dict(os.environ),
+        )
