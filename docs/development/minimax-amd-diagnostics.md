@@ -1,5 +1,19 @@
 # MiniMax AMD execution diagnostics
 
+The serving diagnostic accepts explicit prefill chunks from 512 through 32768
+tokens, in powers of two. The requested value is passed unchanged to the
+server and matching prefill graph capture size. Larger chunks are candidates
+for cold-prompt checks, not automatically qualified serving settings: transient
+activations and graph workspaces grow with the chunk. Start with path checks,
+then long-context and accuracy validation. Preserve the exact server command
+and requested size with each result. Existing short profile workloads are not
+a matched 12-forward prefill sample at every larger chunk size.
+
+The workflow UI currently lists 512, 1024 and 2048. An API dispatch for a larger
+size must be confirmed as accepted and must name the actual size; a rejected
+dispatch must remain visible. Never substitute a larger chunk behind a smaller
+workflow input.
+
 The `minimax-amd-decode-combined` experiment combines the selected gfx950
 MXFP8 decode GEMM tiles with visible-block partitioning in the MSA decode
 scorer. Both production kernels and their direct regression tests are copied

@@ -491,7 +491,10 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--host-cache-io", choices=("direct", "kernel"), required=True)
     parser.add_argument(
-        "--prefill-chunk-size", type=int, choices=(512, 1024, 2048), required=True
+        "--prefill-chunk-size",
+        type=int,
+        choices=(512, 1024, 2048, 4096, 8192, 16384, 32768),
+        required=True,
     )
     parser.add_argument(
         "--tensor-parallel-size", type=int, choices=(4, 8), required=True
