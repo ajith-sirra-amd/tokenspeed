@@ -355,6 +355,13 @@ def main() -> None:
                 [f"{probe}::test_native_padded_release_resume", "-s"],
             ),
         ]
+        suites += [
+            (
+                f"nvfp4-routes-{case}",
+                [f"{probe}::test_native_route_preparation[{case}]", "-s"],
+            )
+            for case in ("masks4", "masks7", "strided", "far_stride", "far_columns")
+        ]
     if args.phase in (
         "runtime",
         "smoke",

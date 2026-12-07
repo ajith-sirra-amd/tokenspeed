@@ -36,8 +36,11 @@ from pathlib import Path
 
 import pytest
 import torch
-from tokenspeed_kernel.thirdparty.aiter.nvfp4 import apply_native_nvfp4_experts
-from utils import is_cdna4
+from tokenspeed_kernel.thirdparty.aiter.nvfp4 import (
+    _prepare_native_nvfp4_inputs,
+    apply_native_nvfp4_experts,
+)
+from utils import assert_no_triton_compile, is_cdna4
 
 if not is_cdna4():
     pytest.skip("gfx950 is required", allow_module_level=True)
@@ -295,6 +298,10 @@ def test_native_padded_routes_and_graph(shape):
     for replay in range(3):
         next_x, next_ids, next_routes = _inputs(tokens, 0.1)
         next_routes *= 1.7
+        if replay == 0:
+            # Include valid expert zero and several masked slots in one row.
+            # Mapping every masked slot to zero loses routes in Opus sorting.
+            next_ids[:] = torch.arange(TOPK, dtype=torch.int32, device="cuda")
         if replay == 1:
             next_ids.fill_(-1)
         else:
@@ -322,6 +329,78 @@ def test_native_padded_routes_and_graph(shape):
                 "all_masked_replays": 1,
                 "masked_weight_nan": True,
                 "masked_input_nan": True,
+                "valid_expert_zero_collision_checked": True,
+            }
+        ),
+        flush=True,
+    )
+
+
+@pytest.mark.parametrize(
+    "case", ["masks4", "masks7", "strided", "far_stride", "far_columns"]
+)
+def test_native_route_preparation(case):
+    torch.manual_seed(5823)
+    topk = 7 if case == "masks7" else 4
+    far_offset = case in ("far_stride", "far_columns")
+    rows = 2 if far_offset else 2**topk
+    hidden = 128
+    if case == "far_stride":
+        x = torch.empty_strided(
+            (rows, hidden), (2**31 + 256, 1), device="cuda", dtype=torch.bfloat16
+        )
+    elif case == "far_columns":
+        x = torch.empty_strided(
+            (rows, hidden), (1, 2**25 + 32), device="cuda", dtype=torch.bfloat16
+        )
+    elif case == "strided":
+        x = torch.empty((rows * 2, hidden * 2), device="cuda", dtype=torch.bfloat16)[
+            ::2, ::2
+        ]
+    else:
+        x = torch.empty((rows, hidden), device="cuda", dtype=torch.bfloat16)
+    x.copy_(torch.randn(rows, hidden, device="cuda"))
+    ids = torch.empty((rows * 2, topk * 2), device="cuda", dtype=torch.int32)[::2, ::2]
+    ids[:] = torch.arange(topk, device="cuda", dtype=torch.int32)
+    ids[1::2] += EXPERTS - topk
+    weights = torch.empty((rows * 2, topk * 2), device="cuda")[::2, ::2]
+    weights.copy_(torch.rand(rows, topk, device="cuda") * 1.7)
+    live = (
+        torch.arange(rows, device="cuda")[:, None] >> torch.arange(topk, device="cuda")
+    ) & 1
+    live = live.bool()
+    ids[~live] = -1
+    weights[~live] = torch.nan
+    x[~live.any(-1)] = torch.nan
+    prepared = _prepare_native_nvfp4_inputs(x, weights, ids, num_experts=EXPERTS)
+    px, pw, pi = prepared
+    torch.testing.assert_close(
+        px, torch.where(live.any(-1, keepdim=True), x, 0), rtol=0, atol=0
+    )
+    torch.testing.assert_close(pw, torch.where(live, weights, 0), rtol=0, atol=0)
+    torch.testing.assert_close(pi[live], ids[live], rtol=0, atol=0)
+    assert ((pi >= 0) & (pi < EXPERTS)).all()
+    assert (pi.sort(-1).values.diff(dim=-1) > 0).all()
+    with assert_no_triton_compile():
+        changed = _prepare_native_nvfp4_inputs(
+            x[:1], weights[:1], ids[:1], num_experts=EXPERTS
+        )
+    for expected, actual in zip(prepared, changed, strict=True):
+        torch.testing.assert_close(actual, expected[:1], rtol=0, atol=0)
+    print(
+        "NATIVE_ROUTE_PREPARATION "
+        + json.dumps(
+            {
+                "case": case,
+                "passed": True,
+                "rows": rows,
+                "topk": topk,
+                "input_row_stride": x.stride(0),
+                "input_column_stride": x.stride(1),
+                "max_input_element_offset": (rows - 1) * x.stride(0)
+                + (hidden - 1) * x.stride(1),
+                "all_masks_checked": not far_offset,
+                "specialization_reused": True,
             }
         ),
         flush=True,

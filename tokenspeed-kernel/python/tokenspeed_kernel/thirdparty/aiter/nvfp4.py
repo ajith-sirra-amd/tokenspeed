@@ -29,9 +29,126 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import torch
+from tokenspeed_kernel._triton import tl, triton
 
 if TYPE_CHECKING:
     from aiter.ops.moe_nvfp4 import NvFp4MoeWeights
+
+
+@triton.jit(
+    do_not_specialize=[
+        "stride_x_row",
+        "stride_x_col",
+        "stride_w_row",
+        "stride_w_col",
+        "stride_id_row",
+        "stride_id_col",
+    ]
+)
+def _prepare_native_nvfp4_inputs_kernel(
+    x,
+    route_weights,
+    route_ids,
+    prepared_x,
+    prepared_weights,
+    prepared_ids,
+    stride_x_row,
+    stride_x_col,
+    stride_w_row,
+    stride_w_col,
+    stride_id_row,
+    stride_id_col,
+    HIDDEN: tl.constexpr,
+    TOPK: tl.constexpr,
+    BLOCK_H: tl.constexpr,
+    BLOCK_K: tl.constexpr,
+):
+    row = tl.program_id(0).to(tl.int64)
+    slots = tl.arange(0, BLOCK_K)
+    ids = tl.load(
+        route_ids + row * stride_id_row + slots.to(tl.int64) * stride_id_col,
+        mask=slots < TOPK,
+        other=-1,
+    )
+    valid = (slots < TOPK) & (ids >= 0)
+    # Opus stores one slot per (token, expert), so even zero-weight filler
+    # routes must be distinct. Among IDs [0, topk), at least as many remain
+    # unused as there are masked slots; pair them in increasing slot order.
+    used = (
+        tl.sum(((ids[:, None] == slots[None, :]) & valid[:, None]).to(tl.int32), axis=0)
+        > 0
+    )
+    free = (slots < TOPK) & ~used
+    free_rank = tl.cumsum(free.to(tl.int32), axis=0) - 1
+    masked_rank = tl.cumsum(((slots < TOPK) & ~valid).to(tl.int32), axis=0) - 1
+    replacement = tl.sum(
+        tl.where(
+            free[None, :] & (free_rank[None, :] == masked_rank[:, None]),
+            slots[None, :],
+            0,
+        ),
+        axis=1,
+    )
+    weights = tl.load(
+        route_weights + row * stride_w_row + slots.to(tl.int64) * stride_w_col,
+        mask=valid,
+        other=0.0,
+    )
+    tl.store(
+        prepared_ids + row * TOPK + slots,
+        tl.where(valid, ids, replacement),
+        mask=slots < TOPK,
+    )
+    tl.store(prepared_weights + row * TOPK + slots, weights, mask=slots < TOPK)
+    columns = tl.arange(0, BLOCK_H)
+    values = tl.load(
+        x + row * stride_x_row + columns.to(tl.int64) * stride_x_col,
+        mask=(columns < HIDDEN) & (tl.sum(valid.to(tl.int32), axis=0) > 0),
+        other=0.0,
+    )
+    tl.store(prepared_x + row * HIDDEN + columns, values, mask=columns < HIDDEN)
+
+
+def _prepare_native_nvfp4_inputs(x, route_weights, route_ids, *, num_experts):
+    """Preserve live data and replace padding with distinct zero-weight routes."""
+    if x.ndim != 2 or route_ids.ndim != 2 or route_weights.shape != route_ids.shape:
+        raise ValueError("Expected a matrix of inputs and matching route matrices")
+    if x.shape[0] != route_ids.shape[0]:
+        raise ValueError("Every input row requires a row of routes")
+    if (
+        x.dtype != torch.bfloat16
+        or route_ids.dtype != torch.int32
+        or route_weights.dtype != torch.float32
+    ):
+        raise ValueError("Native NVFP4 requires BF16 inputs and FP32/int32 routes")
+    if x.device != route_ids.device or x.device != route_weights.device:
+        raise ValueError("Native NVFP4 inputs and routes must share a device")
+    topk = route_ids.shape[1]
+    if not 1 <= topk <= min(num_experts, 127):
+        raise ValueError("Native NVFP4 requires 1 <= topk <= min(experts, 127)")
+    prepared_x = torch.empty(x.shape, device=x.device, dtype=x.dtype)
+    prepared_weights = torch.empty(
+        route_weights.shape, device=x.device, dtype=route_weights.dtype
+    )
+    prepared_ids = torch.empty(route_ids.shape, device=x.device, dtype=route_ids.dtype)
+    if x.shape[0]:
+        _prepare_native_nvfp4_inputs_kernel[(x.shape[0],)](
+            x,
+            route_weights,
+            route_ids,
+            prepared_x,
+            prepared_weights,
+            prepared_ids,
+            *x.stride(),
+            *route_weights.stride(),
+            *route_ids.stride(),
+            HIDDEN=x.shape[1],
+            TOPK=topk,
+            BLOCK_H=triton.next_power_of_2(x.shape[1]),
+            BLOCK_K=triton.next_power_of_2(topk),
+            num_warps=4,
+        )
+    return prepared_x, prepared_weights, prepared_ids
 
 
 def apply_native_nvfp4_experts(
@@ -43,8 +160,8 @@ def apply_native_nvfp4_experts(
     """Apply packed experts with zero contribution from negative padded routes.
 
     ``x`` is BF16 [tokens, hidden]. ``route_weights`` and ``route_ids`` are
-    matching FP32/int32 [tokens, topk] tensors. Nonnegative IDs must reference
-    the supplied expert bank. Negative IDs are TokenSpeed padding sentinels;
+    matching FP32/int32 [tokens, topk] tensors. Nonnegative IDs must be distinct
+    within a row and reference the supplied expert bank. Negative IDs are padding;
     their weights, including NaN padding values, are ignored. Input rows with
     no valid routes are ignored as well, even if their activations are NaN.
     Return BF16 [tokens, hidden] with the supplied route weights, without
@@ -52,25 +169,9 @@ def apply_native_nvfp4_experts(
     """
     from aiter.ops.moe_nvfp4 import moe_nvfp4
 
-    if x.ndim != 2 or route_ids.ndim != 2 or route_weights.shape != route_ids.shape:
-        raise ValueError("Expected a matrix of inputs and matching route matrices")
-    if x.shape[0] != route_ids.shape[0]:
-        raise ValueError("Every input row requires a row of routes")
-    if (
-        x.dtype != torch.bfloat16
-        or route_ids.dtype != torch.int32
-        or route_weights.dtype != torch.float32
-    ):
-        raise ValueError("Native NVFP4 requires BF16 inputs and FP32/int32 routes")
+    prepared_x, prepared_weights, prepared_ids = _prepare_native_nvfp4_inputs(
+        x, route_weights, route_ids, num_experts=weights.E
+    )
     if x.shape[0] == 0:
-        return torch.empty_like(x)
-    # The upstream small-batch sorter indexes its count array directly by ID.
-    # Substitute a valid expert and zero contribution before that boundary.
-    # Selection avoids 0 * NaN when a padded route weight is undefined.
-    valid = route_ids >= 0
-    valid_ids = torch.where(valid, route_ids, 0)
-    valid_weights = torch.where(valid, route_weights, 0)
-    # Fully masked graph rows may contain undefined activations. Expert zero
-    # still computes for those rows, so zero weight alone cannot suppress NaN.
-    valid_inputs = torch.where(valid.any(dim=-1, keepdim=True), x, 0)
-    return moe_nvfp4(weights, valid_inputs, valid_ids, valid_weights)
+        return prepared_x
+    return moe_nvfp4(weights, prepared_x, prepared_ids, prepared_weights)
