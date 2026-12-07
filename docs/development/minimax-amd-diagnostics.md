@@ -27,3 +27,11 @@ fresh processes, with and without main-thread collector initialization.
 It checks graph outputs numerically before capture. Device events from the
 Torch event API can include GPU annotations; count only trace events with
 `cat=kernel` when reporting the number of GPU kernels.
+
+The `long_context` phase checks synthetic passkey retrieval at 32K, 128K and
+256K input tokens, with the key near the start, middle and end. A repeated
+256K prompt must also reuse at least 90% of its prefix. The server advertises
+a 512K context limit, while these initial checks retain the existing bounded
+655,360-token device cache. This is a prerequisite check for longer replay;
+it does not establish support for every 1M request or agentic throughput.
+Both forward-path runtime guards remain enabled.

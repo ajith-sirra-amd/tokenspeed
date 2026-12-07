@@ -178,13 +178,22 @@ def main() -> None:
             "benchmark",
             "paths",
             "profile",
+            "long_context",
         ),
         required=True,
     )
     args = parser.parse_args()
     if args.idle_wait_seconds < 0:
         parser.error("--idle-wait-seconds must be nonnegative")
-    if args.phase in ("experts", "smoke", "accuracy", "benchmark", "paths", "profile"):
+    if args.phase in (
+        "experts",
+        "smoke",
+        "accuracy",
+        "benchmark",
+        "paths",
+        "profile",
+        "long_context",
+    ):
         spec = importlib.util.find_spec("aiter")
         if spec is None or spec.origin is None:
             raise RuntimeError("The expert phase requires an installed AITER package")
@@ -206,11 +215,19 @@ def main() -> None:
         timeout_seconds=args.idle_wait_seconds,
         required_devices=(
             8
-            if args.phase in ("smoke", "accuracy", "benchmark", "paths", "profile")
+            if args.phase
+            in ("smoke", "accuracy", "benchmark", "paths", "profile", "long_context")
             else 1
         ),
     )
-    if args.phase in ("smoke", "accuracy", "benchmark", "paths", "profile"):
+    if args.phase in (
+        "smoke",
+        "accuracy",
+        "benchmark",
+        "paths",
+        "profile",
+        "long_context",
+    ):
         from test.ci_system.minimax_amd_smoke import attention_backend
 
         print(f"Validated attention backend: {attention_backend()}", flush=True)
@@ -219,7 +236,15 @@ def main() -> None:
         if args.phase == "conversion"
         else SUITES
     )
-    if args.phase in ("experts", "smoke", "accuracy", "benchmark", "paths", "profile"):
+    if args.phase in (
+        "experts",
+        "smoke",
+        "accuracy",
+        "benchmark",
+        "paths",
+        "profile",
+        "long_context",
+    ):
         expert_test = "amd/gfx950/ops/moe/test_aiter_minimax_mxfp8.py"
         suites = [
             (
@@ -237,7 +262,15 @@ def main() -> None:
             SUITES[6],
             ("expert-conversion", ["ops/test_nvfp4_to_mxfp8.py"]),
         ]
-    if args.phase in ("runtime", "smoke", "accuracy", "benchmark", "paths", "profile"):
+    if args.phase in (
+        "runtime",
+        "smoke",
+        "accuracy",
+        "benchmark",
+        "paths",
+        "profile",
+        "long_context",
+    ):
         model_suites = [
             (
                 "runtime-model",
@@ -268,7 +301,14 @@ def main() -> None:
     )
     if not all(result["success"] for result in results):
         raise SystemExit(1)
-    if args.phase in ("smoke", "accuracy", "benchmark", "paths", "profile"):
+    if args.phase in (
+        "smoke",
+        "accuracy",
+        "benchmark",
+        "paths",
+        "profile",
+        "long_context",
+    ):
         with (args.output / "smoke.log").open("w") as log:
             subprocess.run(
                 [
@@ -298,7 +338,11 @@ def main() -> None:
                 timeout=(
                     6600
                     if args.phase in ("accuracy", "benchmark")
-                    else (3300 if args.phase in ("paths", "profile") else 1500)
+                    else (
+                        3300
+                        if args.phase in ("paths", "profile", "long_context")
+                        else 1500
+                    )
                 ),
             )
 

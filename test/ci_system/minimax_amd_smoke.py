@@ -179,6 +179,14 @@ def run_smoke(
         snapshot, expected_revision=None if mounted_model else REVISION
     )
     (output / "smoke-checkpoint.json").write_text(json.dumps(checkpoint, indent=2))
+    context_limit = {
+        "smoke": 4096,
+        "accuracy": 20480,
+        "benchmark": 10240,
+        "paths": 10240,
+        "profile": 10240,
+        "long_context": 524288,
+    }[validation]
     command = [
         "ts",
         "serve",
@@ -196,11 +204,7 @@ def run_smoke(
         "--moe-backend",
         "aiter_mxfp8",
         "--max-model-len",
-        (
-            "20480"
-            if validation == "accuracy"
-            else "10240" if validation in ("benchmark", "paths", "profile") else "4096"
-        ),
+        str(context_limit),
         "--max-total-tokens",
         "655360" if validation != "smoke" else "16384",
         "--max-num-seqs",
@@ -222,6 +226,7 @@ def run_smoke(
         "benchmark",
         "paths",
         "profile",
+        "long_context",
     ):
         command.extend(
             [
@@ -237,7 +242,7 @@ def run_smoke(
     base = "http://127.0.0.1:8080"
     with (output / "server.log").open("w") as log:
         environment = dict(os.environ)
-        if validation == "paths":
+        if validation in ("paths", "long_context"):
             # Match the upstream model-CI checks: no forward-path host syncs
             # or repeated JIT specialization after server startup.
             environment["TOKENSPEED_JIT_COMPILE_CHECK"] = "error"
@@ -385,6 +390,12 @@ def run_smoke(
                 validate_server_paths(
                     base, output, snapshot, tp=tp, execution_mode=execution_mode
                 )
+            if validation == "long_context":
+                from test.ci_system.minimax_amd_long_context import (
+                    validate_long_context,
+                )
+
+                validate_long_context(base, output, snapshot, tp=tp)
             if validation == "profile":
                 from test.ci_system.minimax_amd_profile import profile_server
 
@@ -447,7 +458,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--validation",
-        choices=("smoke", "accuracy", "benchmark", "paths", "profile"),
+        choices=("smoke", "accuracy", "benchmark", "paths", "profile", "long_context"),
         required=True,
     )
     args = parser.parse_args()

@@ -1,5 +1,5 @@
 name: MiniMax AMD validation
-run-name: MiniMax AMD ${{ inputs.decoding || 'target' }} | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | ${{ inputs.phase == 'benchmark' && format('TP{0} 8K-1K C{1} {2} PF{3}', inputs.tp, inputs.benchmark_concurrencies, inputs.execution_mode, inputs.prefill_chunk_size || '512') || format('TP{0} {1} {2} PF{3}', inputs.tp, fromJSON('{"inventory":"GPU check","download":"Checkpoint download","prepare":"Setup","kernels":"Kernel tests","conversion":"Weight conversion","stack":"Stack check","experts":"Expert tests","runtime":"Runtime build","smoke":"Chat check","accuracy":"GSM8K full 1319","paths":"Path checks","profile":"Proton profile","profiler_probe":"Profiler probe"}')[inputs.phase || 'inventory'], inputs.execution_mode, inputs.prefill_chunk_size || '512') }}
+run-name: MiniMax AMD ${{ inputs.decoding || 'target' }} | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | ${{ inputs.phase == 'benchmark' && format('TP{0} 8K-1K C{1} {2} PF{3}', inputs.tp, inputs.benchmark_concurrencies, inputs.execution_mode, inputs.prefill_chunk_size || '512') || format('TP{0} {1} {2} PF{3}', inputs.tp, fromJSON('{"inventory":"GPU check","download":"Checkpoint download","prepare":"Setup","kernels":"Kernel tests","conversion":"Weight conversion","stack":"Stack check","experts":"Expert tests","runtime":"Runtime build","smoke":"Chat check","accuracy":"GSM8K full 1319","paths":"Path checks","profile":"Proton profile","long_context":"Long-context checks","profiler_probe":"Profiler probe"}')[inputs.phase || 'inventory'], inputs.execution_mode, inputs.prefill_chunk_size || '512') }}
 
 on:
   workflow_dispatch:
@@ -25,7 +25,7 @@ on:
         required: true
         default: prepare
         type: choice
-        options: [inventory, download, prepare, kernels, conversion, stack, experts, runtime, smoke, accuracy, benchmark, paths, profile, profiler_probe]
+        options: [inventory, download, prepare, kernels, conversion, stack, experts, runtime, smoke, accuracy, benchmark, paths, profile, long_context, profiler_probe]
       image:
         description: Image reference for validation (pulled if absent; use a digest to pin)
         required: true
@@ -119,7 +119,7 @@ jobs:
           if-no-files-found: error
       - name: Prepare Python dependencies and image stack
         if: inputs.phase != '' && inputs.phase != 'inventory'
-        timeout-minutes: ${{ (inputs.phase == 'runtime' || inputs.phase == 'smoke' || inputs.phase == 'accuracy' || inputs.phase == 'benchmark' || inputs.phase == 'paths' || inputs.phase == 'profile') && 90 || 25 }}
+        timeout-minutes: ${{ (inputs.phase == 'runtime' || inputs.phase == 'smoke' || inputs.phase == 'accuracy' || inputs.phase == 'benchmark' || inputs.phase == 'paths' || inputs.phase == 'profile' || inputs.phase == 'long_context') && 90 || 25 }}
         env:
           BRINGUP_PHASE: ${{ inputs.phase }}
           MINIMAX_IMAGE: ${{ inputs.image }}
@@ -127,7 +127,7 @@ jobs:
           bash test/ci_system/minimax_amd_prepare.sh "$BRINGUP_PHASE" setup
       - name: Validate MiniMax kernels and model construction
         if: inputs.phase != '' && inputs.phase != 'inventory' && inputs.phase != 'stack'
-        timeout-minutes: ${{ (inputs.phase == 'smoke' || inputs.phase == 'accuracy' || inputs.phase == 'benchmark' || inputs.phase == 'paths' || inputs.phase == 'profile') && 120 || 35 }}
+        timeout-minutes: ${{ (inputs.phase == 'smoke' || inputs.phase == 'accuracy' || inputs.phase == 'benchmark' || inputs.phase == 'paths' || inputs.phase == 'profile' || inputs.phase == 'long_context') && 120 || 35 }}
         env:
           BRINGUP_PHASE: ${{ inputs.phase }}
           MINIMAX_IMAGE: ${{ inputs.image }}
@@ -155,7 +155,7 @@ jobs:
               'kernel-results.json', 'chat-results.json', 'benchmark-plan.json',
               'benchmark-summary.json', 'kernel-summary.json', 'server-command.json',
               'profile-command.json', 'profile-start.json', 'path-results.json',
-              'accuracy-summary.json', 'accuracy-plan.json', 'dspark-results.json')]
+              'accuracy-summary.json', 'accuracy-plan.json', 'dspark-results.json', 'long-context-results.json')]
           for path in paths:
               if path.is_file():
                   print('MINIMAX_REPORT ' + json.dumps({'name': path.name, 'data': json.loads(path.read_text())}))
