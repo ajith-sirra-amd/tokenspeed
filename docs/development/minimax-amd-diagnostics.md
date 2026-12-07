@@ -5,6 +5,18 @@ The manual MiniMax AMD validation workflow accepts `decoding=target` or
 three draft tokens, and greedy target verification. The same serving harness
 can exercise eager, decode-graph, and prefill-and-decode-graph execution.
 
+This diagnostic branch profiles decode index work balancing with the same
+long-history workload as the original scorer: TP4/C64, a 128K shared prefix,
+1,024 new input tokens and 64 output tokens. Main KV uses FP8 E4M3 and index
+keys remain BF16. Cache precision is unchanged by this candidate. The server
+advertises a 256K context, uses 1,024-token prefill chunks and full graphs,
+and disables Host cache for this device-resident comparison. Profile setup
+and the server-command builder match the original diagnostic exactly.
+
+Retain all rank/stage traces and reconcile scorer call counts, input shapes,
+prefix hits and output token counts before comparing kernel times. Changes
+in sums across ranks may include communication waits and are not serving TPS.
+
 Start with the short `smoke` check. After generation and the three chat answers
 pass, use `paths` to check repeated prefixes, streaming, mixed request lengths,
 cancellation, and later generation. `profile` captures a short prefill/decode

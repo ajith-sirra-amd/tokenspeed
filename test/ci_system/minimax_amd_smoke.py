@@ -193,7 +193,7 @@ def run_smoke(
         "accuracy": 20480,
         "benchmark": 10240,
         "paths": 10240,
-        "profile": 10240,
+        "profile": 262144,
         "long_context": 524288,
         "agentic_paths": 1048576,
         "agentic": 1048576,

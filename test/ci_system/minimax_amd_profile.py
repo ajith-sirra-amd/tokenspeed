@@ -18,7 +18,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Capture prefill and decode kernels for the 8K shared-prefix workload."""
+"""Capture prefill and decode kernels while reading a 128K cached prefix."""
 
 from __future__ import annotations
 
@@ -189,7 +189,6 @@ def summarize_kernels(
 def profile_server(
     base: str, output: Path, model_path: Path, *, hardware: str, tp: int
 ) -> None:
-    from test.ci_system.minimax_amd_benchmark import INPUT_TOKENS, PREFIX_TOKENS
     from test.ci_system.minimax_amd_smoke import request_json
 
     from transformers import AutoTokenizer
@@ -199,16 +198,19 @@ def profile_server(
         set(tokenizer.get_vocab().values()) - set(tokenizer.all_special_ids)
     )
     rng = random.Random(42)
-    prefix = rng.choices(allowed, k=PREFIX_TOKENS)
+    prefix_tokens = 131072
+    input_tokens = prefix_tokens + 1024
+    profile_output_tokens = 64
+    prefix = rng.choices(allowed, k=prefix_tokens)
     plan = {
         "hardware": hardware,
         "tp": tp,
         "concurrency": 64,
-        "input_tokens": INPUT_TOKENS,
-        "shared_prefix_tokens": PREFIX_TOKENS,
+        "input_tokens": input_tokens,
+        "shared_prefix_tokens": prefix_tokens,
         "profiler": "proton",
-        "profile_output_tokens": 32,
-        "scope": "12 prefill and 12 decode forwards; sampled kernel time, not benchmark throughput.",
+        "profile_output_tokens": profile_output_tokens,
+        "scope": "12 prefill and 12 decode forwards reading a 128K shared prefix; long-context kernel diagnostic, not benchmark throughput.",
     }
     (output / "profile-workload.json").write_text(json.dumps(plan, indent=2))
 
@@ -235,7 +237,7 @@ def profile_server(
 
     def workload(max_tokens: int) -> list[dict]:
         prompts = [
-            prefix + rng.choices(allowed, k=INPUT_TOKENS - PREFIX_TOKENS)
+            prefix + rng.choices(allowed, k=input_tokens - prefix_tokens)
             for _ in range(64)
         ]
         with ThreadPoolExecutor(max_workers=64) as pool:
@@ -261,7 +263,7 @@ def profile_server(
     response = request_json(f"{base}/start_profile", capture, timeout=120)
     (output / "profile-start.json").write_text(json.dumps(response, indent=2))
     check_profile_started(response)
-    results = workload(32)
+    results = workload(profile_output_tokens)
     (output / "profile-requests.json").write_text(json.dumps(results, indent=2))
     paths = sorted(trace_dir.glob("*.proton.chrome_trace"))
     summary = summarize_kernels(
