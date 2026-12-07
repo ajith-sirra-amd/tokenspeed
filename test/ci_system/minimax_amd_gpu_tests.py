@@ -375,6 +375,15 @@ def main() -> None:
                 ],
             ),
         ]
+    if args.phase == "paths":
+        # Exercise the actual MSA launcher, including speculative verification
+        # with compact and million-token page tables, before serving checks.
+        suites += [
+            (
+                "msa-serving",
+                ["ops/test_attention_msa.py", "-k", "prefill_and_decode or qlen4"],
+            )
+        ]
     lanes = [suites[i :: len(eligible)] for i in range(len(eligible))]
     with ThreadPoolExecutor(max_workers=len(eligible)) as pool:
         futures = [

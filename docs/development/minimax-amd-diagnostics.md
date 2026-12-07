@@ -146,3 +146,22 @@ Keep the public trace corpus, AgentX version, concurrency, measurement duration,
 prefill budget and speculative settings fixed when comparing BF16 and FP8 runs.
 Preserve the complete GSM8K result and distinguish numerical changes from
 transport corruption or mismatched cache-write/read scales.
+
+
+### Visible-context index partition with FP8 main KV
+
+The CDNA4 decode indexer distributes visible key blocks across its fixed
+64-chunk launch grid. A short request in a large context-capacity pool can use
+all chunks rather than concentrating its work in the first few. Device-resident
+sequence lengths control the partition; the launch geometry and buffer sizes
+remain fixed for graph replay. NVIDIA retains capacity-based partitioning.
+The score arithmetic and BF16 index-key storage are unchanged.
+
+This branch combines that index partition with FP8 main K/V and the audited
+host-cache/AgentX harness. Before model serving, the `paths` phase runs the
+public MSA launcher reference checks, including four-token speculative
+verification in an8192-block table and both BF16/FP8 main KV. Require TP4/TP8
+serving, complete GSM8K and million-token host reuse before long-context replay.
+Compare against the FP8 baseline with identical prefill budget, cache capacity,
+real speculative verification and workload. Isolated index-kernel timing is
+not evidence of an end-to-end serving speedup.
