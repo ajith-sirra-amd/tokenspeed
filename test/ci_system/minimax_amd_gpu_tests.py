@@ -116,6 +116,12 @@ def run_lane(device: int, suites: list, output: Path) -> list[dict]:
             CUDA_VISIBLE_DEVICES="0",
             TRITON_CACHE_DIR=f"{os.environ['TRITON_CACHE_DIR']}/gpu-{device}",
         )
+        if name == "runtime-profiler":
+            # Match serving-time Proton setup. ROCR still restricts this
+            # subprocess to its assigned physical GPU; HIP's extra selector
+            # is rejected by the profiler before its lifecycle tests run.
+            environment.pop("HIP_VISIBLE_DEVICES")
+            environment["HSA_TOOLS_DISABLE_REGISTER"] = "0"
         report = output / f"{name}.xml"
         command = [
             sys.executable,

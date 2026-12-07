@@ -9,6 +9,13 @@ and the next launched batch may differ. The diagnostic rejects CPU captures
 containing another forward mode; interrupted windows must not be presented as
 a matched stage comparison. Original traces are retained on failure.
 
+The runtime-profiler test lane uses the same ROCm setup as serving profiles:
+`ROCR_VISIBLE_DEVICES` keeps its assigned physical GPU, the conflicting
+`HIP_VISIBLE_DEVICES` selector is absent, and tool registration is enabled.
+The generic kernel-test lane's extra HIP selector otherwise makes the real
+profiler reject requests before the mocked Proton lifecycle is reached.
+Negative environment tests still set and validate their own rejected settings.
+
 The `minimax-amd-decode-combined` experiment combines the selected gfx950
 MXFP8 decode GEMM tiles with visible-block partitioning in the MSA decode
 scorer. Both production kernels and their direct regression tests are copied
