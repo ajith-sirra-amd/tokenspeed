@@ -124,3 +124,25 @@ gate. The raw AgentX export remains authoritative for replay coverage, branch
 statistics and warmup. Inspect the actual workload, cache traffic, weight/KV
 precision and speculative acceptance before comparing throughput between
 servers; matching a client command alone does not make these settings equal.
+
+
+### FP8 KV with host-cache and AgentX validation
+
+This experiment selects `--kv-cache-dtype fp8_e4m3` for the target model.
+The MSA index-key cache and bundled block drafter retain BF16. The workflow
+name includes `FP8 KV`; archived server commands identify the actual setting.
+The model runtime, kernels and scheduler are unchanged from the FP8 serving
+experiment. Writable AgentX client-cache preparation and explicit host-cache
+IO selection are also available on this branch.
+
+Validate million-token retrieval and evicted-prefix restoration with FP8 before
+AgentX replay. Record the actual host-copy backend and memory footprint: main
+K/V use one-byte elements, while BF16 index keys and draft K/V still consume
+two bytes each. Kernel IO requires its byte-exact transfer checks; direct IO
+provides a separate baseline. Do not infer equivalent cache capacity from total
+host bytes when comparing against a different KV format.
+
+Keep the public trace corpus, AgentX version, concurrency, measurement duration,
+prefill budget and speculative settings fixed when comparing BF16 and FP8 runs.
+Preserve the complete GSM8K result and distinguish numerical changes from
+transport corruption or mismatched cache-write/read scales.
