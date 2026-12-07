@@ -264,6 +264,7 @@ class Profiler:
         self.profiler_decode_ct: int | None = None
         self.profile_by_stage: bool = False
         self.profile_in_progress: bool = False
+        self.profiler_stage: ForwardMode | None = None
         self.viztracer = None
 
     def init_profile(
@@ -394,6 +395,11 @@ class Profiler:
     def start_profile(
         self, stage: ForwardMode | None = None
     ) -> ProfileReqOutput | None:
+        if self.profile_in_progress:
+            return ProfileReqOutput(
+                success=False,
+                message="Profiling is already in progress. Call /stop_profile first.",
+            )
         stage_str = f" for {stage.name}" if stage else ""
         stage_suffix = f"-{stage.name}" if stage else ""
 
@@ -482,6 +488,7 @@ class Profiler:
                     f"{self.profile_id!s})",
                 )
             self.profile_in_progress = True
+            self.profiler_stage = stage
 
         return ProfileReqOutput(success=True, message="Succeeded")
 
@@ -501,7 +508,7 @@ class Profiler:
             self._profile_sync_buf, group=self.attn_tp_cpu_group
         )
 
-    def stop_profile(self, stage: ForwardMode | None = None) -> ProfileReqOutput | None:
+    def stop_profile(self) -> ProfileReqOutput | None:
         if not self.profile_in_progress:
             return ProfileReqOutput(
                 success=False,
@@ -510,6 +517,9 @@ class Profiler:
 
         Path(self.profiler_output_dir).mkdir(parents=True, exist_ok=True)
 
+        # A later committed batch can have a different mode. Every backend
+        # must retain the capture's original name, including explicit stops.
+        stage = self.profiler_stage
         stage_suffix = f"-{stage.name}" if stage else ""
         logger.info(f"Stop profiling{stage_suffix!s}...")
 
@@ -579,6 +589,7 @@ class Profiler:
 
         self.torch_profiler = None
         self.profile_in_progress = False
+        self.profiler_stage = None
         self.profiler_start_forward_ct = None
 
         if proton_error is not None:
@@ -598,20 +609,22 @@ class Profiler:
         if self.profile_by_stage and forward_mode is not None:
             if forward_mode.is_extend_or_mixed():
                 if self.profiler_prefill_ct == 0:
-                    self.start_profile(forward_mode)
+                    if self.profile_in_progress:
+                        self.stop_profile()
+                    self.start_profile(ForwardMode.EXTEND)
                 self.profiler_prefill_ct += 1
                 if self.profiler_prefill_ct > self.profiler_target_prefill_ct:
-                    if self.profile_in_progress:
-                        self.stop_profile(stage=ForwardMode.EXTEND)
+                    if self.profiler_stage == ForwardMode.EXTEND:
+                        self.stop_profile()
             elif forward_mode.is_decode():
                 if self.profiler_decode_ct == 0:
                     if self.profile_in_progress:
-                        self.stop_profile(ForwardMode.EXTEND)
+                        self.stop_profile()
                     self.start_profile(forward_mode)
                 self.profiler_decode_ct += 1
                 if self.profiler_decode_ct > self.profiler_target_decode_ct:
-                    if self.profile_in_progress:
-                        self.stop_profile(stage=ForwardMode.DECODE)
+                    if self.profiler_stage == ForwardMode.DECODE:
+                        self.stop_profile()
             elif forward_mode.is_idle():
                 pass
         else:

@@ -117,6 +117,11 @@ def run_lane(device: int, suites: list, output: Path) -> list[dict]:
             CUDA_VISIBLE_DEVICES="0",
             TRITON_CACHE_DIR=f"{os.environ['TRITON_CACHE_DIR']}/gpu-{device}",
         )
+        if name == "runtime-profiler":
+            # Keep the assigned physical GPU while matching serving-time
+            # Proton setup; the extra HIP selector is rejected by ROCm.
+            environment.pop("HIP_VISIBLE_DEVICES")
+            environment["HSA_TOOLS_DISABLE_REGISTER"] = "0"
         report = output / f"{name}.xml"
         command = [
             sys.executable,
@@ -341,6 +346,10 @@ def main() -> None:
         "agentic",
     ):
         model_suites = [
+            (
+                "runtime-profiler",
+                [str(Path("test/runtime/test_request_handler_profile.py").resolve())],
+            ),
             (
                 "runtime-index-storage",
                 [str(Path("test/runtime/test_msa_index_cache_storage.py").resolve())],

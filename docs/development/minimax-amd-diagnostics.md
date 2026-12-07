@@ -1,5 +1,20 @@
 # MiniMax AMD execution diagnostics
 
+The `minimax-amd-index-storage-profile` diagnostic adds CPU scheduled-batch
+annotations to Proton captures of the FP8 index-storage candidate. Model and
+kernel code are unchanged from the index-storage dispatch checks. The profiler
+retains the active stage's output name; capture validation rejects missing,
+interleaved or incomplete windows and requires 12 forwards per rank and stage.
+The runtime-profiler regression suite runs alongside all existing storage,
+dispatch and lifecycle suites. Its environment preserves the assigned ROCR
+device, removes the conflicting HIP selector and enables HSA tool registration.
+
+Comparisons with the original BF16-index profile must explicitly identify the
+index-storage precision change in the server command. Keep main-KV precision,
+TP, prefill size, workload, image and software stack matched. Scheduled-batch
+annotations do not establish equal device lengths, graph padding or launch
+grids; summed GPU times are diagnostics rather than serving throughput.
+
 The `minimax-amd-index-storage` experiment explicitly adds
 `--msa-index-cache-dtype fp8_e4m3` to the existing FP8-main-KV server command.
 It keeps the original index work assignment, PF1024, MXFP8 experts and DSpark
