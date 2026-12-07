@@ -52,3 +52,20 @@ batches at C8 and C64. Other scheduler batch sizes and the dense draft FFN are
 outside this initial sweep. Preserve `gemm-results.json` and its individual timing
 samples; an isolated kernel improvement still needs serving and accuracy checks.
 Use `gemm_check` on MI350X, then `gemm_tune` on MI355X for performance decisions.
+
+
+### FP8 main KV experiment
+
+This experiment branch selects `--kv-cache-dtype fp8_e4m3` in the serving harness.
+The existing MSA path stores main attention keys and values in FP8; its sparse
+index keys retain the model's BF16 dtype. The block drafter retains BF16 KV.
+With this checkpoint's 60 sparse layers and one local KV head at TP4 or TP8,
+main plus index KV payload drops from 46,080 to 30,720 bytes per token per rank,
+excluding draft KV, alignment and other state. This saves one third of the
+target KV payload, not half of total GPU memory.
+
+Use serving checks, full GSM8K and long-context retrieval before performance
+comparisons. The FP8 conversion changes numerics; kernel-level FP8 support alone
+does not establish model accuracy. The workflow title marks this configuration
+as `FP8 KV`, and each artifact retains the resolved server command. Runtime
+kernels and the default user-facing TokenSpeed configuration are unchanged.
