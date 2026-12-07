@@ -82,7 +82,7 @@ fi
 if [[ "$phase" == stack ]]; then
     # Recover the completed evaluation whose artifact upload failed with DNS
     # EAI_AGAIN. Read its retained reports without repeating the evaluation.
-    python3 - "$RUNNER_WORKSPACE/.minimax-results/47889894093" "$result_dir" <<'PY'
+    python3 - "$RUNNER_WORKSPACE/.minimax-results/47906329238" "$result_dir" <<'PY'
 import hashlib
 import json
 import shutil
@@ -90,15 +90,22 @@ import sys
 from pathlib import Path
 
 source, output = map(Path, sys.argv[1:])
-expected_sha = "c89241782032a8bf1a0d47bcdd2a965f98c76749"
+expected_sha = "8af776c816b9526be900eb895e9e048c78646cdf"
 admission = json.loads((source / "host-gpu-admission.json").read_text())
 summary = json.loads((source / "accuracy-summary.json").read_text())
 assert admission["source_sha"] == expected_sha and admission["passed"]
 assert summary["complete"] and summary["passed"]
-assert summary["metrics"]["exact_match,strict-match"]["correct"] == 1273
+assert summary["metrics"]["exact_match,strict-match"]["correct"] == 1276
 assert all(metric["total"] == 1319 for metric in summary["metrics"].values())
-assert len(list((source / "gsm8k-full").rglob("samples_gsm8k_*.jsonl"))) == 1
-destination = output / "recovered-47889894093"
+from test.ci_system.minimax_amd_accuracy import validate_report
+reports = list((source / "gsm8k-full").rglob("results_*.json"))
+answers = list((source / "gsm8k-full").rglob("samples_gsm8k_*.jsonl"))
+assert len(reports) == len(answers) == 1
+with answers[0].open() as stream:
+    samples = [json.loads(line) for line in stream]
+assert validate_report(json.loads(reports[0].read_text()), samples) == summary
+assert summary["metrics"]["exact_match,flexible-extract"]["correct"] == 1275
+destination = output / "recovered-47906329238"
 shutil.copytree(source, destination)
 manifest = {}
 for path in sorted(source.rglob("*")):
@@ -107,10 +114,10 @@ for path in sorted(source.rglob("*")):
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         assert hashlib.sha256((destination / relative).read_bytes()).hexdigest() == digest
         manifest[str(relative)] = digest
-report = {"source_run": 47889894093, "source_sha": expected_sha,
+report = {"source_run": 47906329238, "source_sha": expected_sha,
           "passed": True, "files": manifest, "summary": summary}
 (output / "restored-report.json").write_text(json.dumps(report, indent=2) + "\n")
-print(json.dumps({"recovered_run": 47889894093, "files": len(manifest)}))
+print(json.dumps({"recovered_run": 47906329238, "files": len(manifest)}))
 PY
     # Audit importable modules in the exact selected image, without GPU access.
     docker run --rm "${common[@]}" --entrypoint python3 "$image_id" -c '
