@@ -80,3 +80,41 @@ def test_chat_answer_rejects_missing_wrong_or_garbled_answers(text):
 def test_chat_answer_requires_generation_usage():
     with pytest.raises(ValueError, match="usage"):
         check_chat_answer(chat_response("Paris", completion_tokens=0), "Paris")
+
+
+def test_dspark_reports_natural_acceptance():
+    from test.ci_system.minimax_amd_smoke import check_dspark_metrics
+
+    result = check_dspark_metrics(
+        'tokenspeed:spec_decode_num_drafts_total{rank="0"} 10\n'
+        'tokenspeed:spec_decode_num_draft_tokens_total{rank="0"} 30\n'
+        'tokenspeed:spec_decode_num_accepted_tokens_total{rank="0"} 20\n'
+    )
+    assert result["mean_accepted_length_including_bonus"] == 3
+    assert result["draft_acceptance_percent"] == pytest.approx(200 / 3)
+    assert result["synthetic_acceptance"] is False
+
+
+@pytest.mark.parametrize("rounds,drafted,accepted", [(0, 0, 0), (1, 0, 0), (1, 3, 4)])
+def test_dspark_rejects_inactive_or_inconsistent_counters(rounds, drafted, accepted):
+    from test.ci_system.minimax_amd_smoke import check_dspark_metrics
+
+    metrics = (
+        f"tokenspeed:spec_decode_num_drafts_total {rounds}\n"
+        f"tokenspeed:spec_decode_num_draft_tokens_total {drafted}\n"
+        f"tokenspeed:spec_decode_num_accepted_tokens_total {accepted}\n"
+    )
+    with pytest.raises(ValueError, match="DSpark"):
+        check_dspark_metrics(metrics)
+
+
+def test_dspark_keeps_zero_acceptance_visible():
+    from test.ci_system.minimax_amd_smoke import check_dspark_metrics
+
+    result = check_dspark_metrics(
+        "tokenspeed:spec_decode_num_drafts_total 10\n"
+        "tokenspeed:spec_decode_num_draft_tokens_total 30\n"
+        "tokenspeed:spec_decode_num_accepted_tokens_total 0\n"
+    )
+    assert result["draft_acceptance_percent"] == 0
+    assert result["mean_accepted_length_including_bonus"] == 1

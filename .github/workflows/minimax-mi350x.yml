@@ -1,5 +1,5 @@
 name: MiniMax AMD validation
-run-name: MiniMax AMD | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | ${{ inputs.phase == 'benchmark' && format('TP{0} 8K-1K C{1} {2}', inputs.tp, inputs.benchmark_concurrencies, inputs.execution_mode) || format('TP{0} {1} {2}', inputs.tp, fromJSON('{"inventory":"GPU check","download":"Checkpoint download","prepare":"Setup","kernels":"Kernel tests","conversion":"Weight conversion","stack":"Stack check","experts":"Expert tests","runtime":"Runtime build","smoke":"Chat check","accuracy":"GSM8K full 1319","paths":"Path checks","profile":"Profile","profiler_probe":"Profiler probe"}')[inputs.phase || 'inventory'], inputs.execution_mode) }}
+run-name: MiniMax AMD ${{ inputs.decoding || 'target' }} | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | ${{ inputs.phase == 'benchmark' && format('TP{0} 8K-1K C{1} {2}', inputs.tp, inputs.benchmark_concurrencies, inputs.execution_mode) || format('TP{0} {1} {2}', inputs.tp, fromJSON('{"inventory":"GPU check","download":"Checkpoint download","prepare":"Setup","kernels":"Kernel tests","conversion":"Weight conversion","stack":"Stack check","experts":"Expert tests","runtime":"Runtime build","smoke":"Chat check","accuracy":"GSM8K full 1319","paths":"Path checks","profile":"Profile","profiler_probe":"Profiler probe"}')[inputs.phase || 'inventory'], inputs.execution_mode) }}
 
 on:
   workflow_dispatch:
@@ -37,6 +37,12 @@ on:
         default: eager
         type: choice
         options: [eager, decode_graph, full_graph]
+      decoding:
+        description: Target-only or DSpark with three draft tokens and real acceptance
+        required: true
+        default: target
+        type: choice
+        options: [target, dspark]
       tp:
         description: Tensor parallel GPUs (TP4 for the SA comparison)
         required: true
@@ -74,6 +80,7 @@ jobs:
       EXPECTED_RUNNER: ${{ inputs.runner_label == 'mi355x' && 'tokenspeed-mi355x-01' || 'tokenspeed-mi350x-02' }}
       MINIMAX_EXECUTION_MODE: ${{ inputs.execution_mode }}
       MINIMAX_TP: ${{ inputs.tp }}
+      MINIMAX_DECODING: ${{ inputs.decoding }}
       MINIMAX_BENCHMARK_CONCURRENCIES: ${{ inputs.benchmark_concurrencies }}
     steps:
       - name: Verify the intended host runner
@@ -139,7 +146,7 @@ jobs:
               'kernel-results.json', 'chat-results.json', 'benchmark-plan.json',
               'benchmark-summary.json', 'kernel-summary.json', 'server-command.json',
               'profile-command.json', 'profile-start.json', 'path-results.json',
-              'accuracy-summary.json', 'accuracy-plan.json')]
+              'accuracy-summary.json', 'accuracy-plan.json', 'dspark-results.json')]
           for path in paths:
               if path.is_file():
                   print('MINIMAX_REPORT ' + json.dumps({'name': path.name, 'data': json.loads(path.read_text())}))

@@ -18,7 +18,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Short target-only generation on a freshly started MiniMax MI350X server."""
+"""Short generation and path checks on a freshly started MiniMax AMD server."""
 
 from __future__ import annotations
 
@@ -113,11 +113,57 @@ def execution_args(mode: str) -> list[str]:
     raise ValueError(f"Unsupported execution mode: {mode}")
 
 
+def decoding_args(snapshot: Path, *, decoding: str) -> list[str]:
+    """Use the checkpoint's bundled DSpark weights with real greedy verification."""
+    if decoding == "target":
+        return []
+    if decoding != "dspark":
+        raise ValueError(f"Unsupported decoding selection: {decoding}")
+    draft = snapshot / "dspark"
+    if not (draft / "config.json").is_file():
+        raise ValueError(f"Missing bundled DSpark config: {draft}")
+    return [
+        "--speculative-algorithm",
+        "DSPARK",
+        "--speculative-draft-model-path",
+        str(draft),
+        "--speculative-num-steps",
+        "3",
+        "--speculative-num-draft-tokens",
+        "4",
+        "--speculative-eagle-topk",
+        "1",
+        "--sampling-backend",
+        "greedy",
+    ]
+
+
+def check_dspark_metrics(metrics: str) -> dict:
+    """Require observed draft/verify work and report actual accepted-token counts."""
+    from test.ci_system.minimax_amd_paths import metric_sum
+
+    rounds = metric_sum(metrics, "tokenspeed:spec_decode_num_drafts_total")
+    drafted = metric_sum(metrics, "tokenspeed:spec_decode_num_draft_tokens_total")
+    accepted = metric_sum(metrics, "tokenspeed:spec_decode_num_accepted_tokens_total")
+    if rounds <= 0 or drafted <= 0 or accepted > drafted:
+        raise ValueError("Invalid or inactive DSpark draft/verify counters")
+    return {
+        "verify_rounds": rounds,
+        "drafted_tokens": drafted,
+        "accepted_draft_tokens": accepted,
+        "draft_acceptance_percent": 100 * accepted / drafted,
+        "mean_accepted_length_including_bonus": 1 + accepted / rounds,
+        "synthetic_acceptance": False,
+        "scope": "Execution check; not target-output parity or accuracy validation",
+    }
+
+
 def run_smoke(
     cache: Path,
     output: Path,
     *,
     validation: str,
+    decoding: str,
     execution_mode: str,
     benchmark_concurrencies: tuple[int, ...],
     tp: int,
@@ -161,6 +207,7 @@ def run_smoke(
         "--chunked-prefill-size",
         "512",
         *execution_args(execution_mode),
+        *decoding_args(snapshot, decoding=decoding),
         "--allow-reload-forward",
         "--enable-nan-detection",
         "--trust-remote-code",
@@ -169,7 +216,12 @@ def run_smoke(
         "--port",
         "8080",
     ]
-    if validation in ("accuracy", "benchmark", "paths", "profile"):
+    if decoding == "dspark" or validation in (
+        "accuracy",
+        "benchmark",
+        "paths",
+        "profile",
+    ):
         command.extend(
             [
                 "--enable-prefix-caching",
@@ -256,7 +308,7 @@ def run_smoke(
                     )
                 )
             report = {
-                "validation": "target-only generation smoke; not an accuracy or throughput benchmark",
+                "validation": f"{decoding} generation smoke; not an accuracy or throughput benchmark",
                 "elapsed_seconds": time.monotonic() - started,
                 "requests": results,
             }
@@ -335,6 +387,19 @@ def run_smoke(
                 from test.ci_system.minimax_amd_accuracy import evaluate
 
                 evaluate(base, output)
+            if decoding == "dspark":
+                # The metrics relay flushes asynchronously after request retirement.
+                time.sleep(3)
+                with urllib.request.urlopen(
+                    "http://127.0.0.1:8081/metrics", timeout=10
+                ) as response:
+                    metrics = response.read().decode()
+                (output / "dspark-metrics.txt").write_text(metrics)
+                report = check_dspark_metrics(metrics)
+                (output / "dspark-results.json").write_text(
+                    json.dumps(report, indent=2)
+                )
+                print(json.dumps(report), flush=True)
         finally:
             if server.poll() is None:
                 with contextlib.suppress(ProcessLookupError):
@@ -349,6 +414,7 @@ def run_smoke(
 
 def main() -> None:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--decoding", choices=("target", "dspark"), required=True)
     parser.add_argument("--cache-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
@@ -374,6 +440,7 @@ def main() -> None:
         args.cache_dir,
         args.output,
         validation=args.validation,
+        decoding=args.decoding,
         execution_mode=args.execution_mode,
         benchmark_concurrencies=args.benchmark_concurrencies,
         tp=args.tensor_parallel_size,

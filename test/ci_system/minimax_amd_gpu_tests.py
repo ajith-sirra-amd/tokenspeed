@@ -275,6 +275,8 @@ def main() -> None:
                     sys.executable,
                     "-m",
                     "test.ci_system.minimax_amd_smoke",
+                    "--decoding",
+                    os.environ["MINIMAX_DECODING"],
                     "--validation",
                     args.phase,
                     "--execution-mode",
