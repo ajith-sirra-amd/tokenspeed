@@ -203,3 +203,18 @@ Keep the public trace corpus, AgentX version, concurrency, measurement duration,
 prefill budget and speculative settings fixed when comparing BF16 and FP8 runs.
 Preserve the complete GSM8K result and distinguish numerical changes from
 transport corruption or mismatched cache-write/read scales.
+
+### Prefill scorer comparison with the original loop
+
+The parent-check branch's kernel phase compares the partitioned scorer with a
+frozen copy from `c89241782032a8bf1a0d47bcdd2a965f98c76749`. Only the frozen
+function's name changes; the production kernel and serving settings stay fixed.
+This complements the one-partition control of the modified kernel, which cannot
+detect a change shared by every partition count.
+
+Eight GPU cases require exact FP32 block scores and exact top-16 block IDs,
+including ragged requests, one/four heads, a far cache address, cold input,
+and 128K/512K prefixes. Page-table capacity is at least 2,049 columns. Three
+graph replays change query magnitudes and visible prefixes without recompiling.
+This diagnoses scorer equivalence; full-model numerical behavior still needs
+accuracy evaluation with preserved client, checkpoint and server settings.

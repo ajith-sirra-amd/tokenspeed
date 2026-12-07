@@ -298,9 +298,9 @@ def main() -> None:
         probe = "amd/gfx950/ops/test_minimax_prefill_partition.py"
         suites = [
             (
-                f"prefill-partition-{case}",
+                f"prefill-parent-{case}",
                 [
-                    f"{probe}::test_prefill_partition_scores_graph_and_timing[{case}]",
+                    f"{probe}::test_prefill_matches_frozen_parent[{case}]",
                     "-s",
                 ],
             )

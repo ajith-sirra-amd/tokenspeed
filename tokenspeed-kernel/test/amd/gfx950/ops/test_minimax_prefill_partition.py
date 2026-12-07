@@ -28,6 +28,9 @@ from dataclasses import dataclass
 
 import pytest
 import torch
+from amd.gfx950.ops.minimax_prefill_parent_reference import (
+    parent_prefill_block_score_kernel,
+)
 from tokenspeed_kernel.ops.attention.dsa.triton import _topk_with_padding
 from tokenspeed_kernel.ops.attention.msa._triton.indexer import (
     _prefill_block_score_kernel,
@@ -64,11 +67,11 @@ class Inputs:
     query_lengths: list[int]
     prefix_lengths: list[int]
 
-    def launch(self, scores, partitions, *, cache):
+    def launch(self, scores, partitions, *, cache, kernel):
         scores.fill_(-torch.inf)
-        self.score(scores, partitions, cache=cache)
+        self.score(scores, partitions, cache=cache, kernel=kernel)
 
-    def score(self, scores, partitions, *, cache):
+    def score(self, scores, partitions, *, cache, kernel):
         heads = self.query.shape[1]
         grid = (
             math.ceil(max(self.query_lengths) / 64),
@@ -76,7 +79,7 @@ class Inputs:
         )
         if partitions != 1:
             grid += (partitions,)
-        _prefill_block_score_kernel[grid](
+        kernel[grid](
             self.query,
             cache,
             scores,
@@ -179,7 +182,9 @@ def measure(case, scores):
         graph = torch.cuda.CUDAGraph()
         with torch.cuda.graph(graph):
             for cache in caches:
-                case.score(scores, partitions, cache=cache)
+                case.score(
+                    scores, partitions, cache=cache, kernel=_prefill_block_score_kernel
+                )
         graphs[partitions] = graph
         graph.replay()
     torch.cuda.synchronize()
@@ -213,11 +218,16 @@ def test_prefill_partition_scores_graph_and_timing(name):
         shape = (*case.query.shape[:2], case.table.shape[1])
         baseline = torch.empty(shape, device="cuda", dtype=torch.float32)
         actual = torch.empty_like(baseline)
-        case.launch(baseline, 1, cache=case.cache)
+        case.launch(baseline, 1, cache=case.cache, kernel=_prefill_block_score_kernel)
         check_oracle(case, baseline)
         with assert_no_triton_compile(_prefill_block_score_kernel):
             for partitions in PARTITIONS:
-                case.launch(actual, partitions, cache=case.cache)
+                case.launch(
+                    actual,
+                    partitions,
+                    cache=case.cache,
+                    kernel=_prefill_block_score_kernel,
+                )
                 torch.testing.assert_close(actual, baseline, rtol=0, atol=0)
         selected = _topk_with_padding(
             baseline.flatten(0, 1), 16, seq_lens=None, enable_pdl=False
@@ -228,7 +238,9 @@ def test_prefill_partition_scores_graph_and_timing(name):
         torch.testing.assert_close(candidate, selected, rtol=0, atol=0)
         graph = torch.cuda.CUDAGraph()
         with torch.cuda.graph(graph):
-            case.launch(actual, 16, cache=case.cache)
+            case.launch(
+                actual, 16, cache=case.cache, kernel=_prefill_block_score_kernel
+            )
         original_prefixes = case.prefix_lengths.copy()
         original_table = case.table.clone()
         with assert_no_triton_compile(_prefill_block_score_kernel):
@@ -252,7 +264,9 @@ def test_prefill_partition_scores_graph_and_timing(name):
                     )
                 )
                 graph.replay()
-                case.launch(baseline, 1, cache=case.cache)
+                case.launch(
+                    baseline, 1, cache=case.cache, kernel=_prefill_block_score_kernel
+                )
                 torch.testing.assert_close(actual, baseline, rtol=0, atol=0)
                 check_oracle(case, actual)
         timing = (
@@ -322,7 +336,9 @@ def test_public_prefill_indexer_matches_single_partition(name):
 
     def check(actual):
         reference_cache.view(-1, 128).index_copy_(0, slots.long(), new_keys)
-        case.launch(scores, 1, cache=reference_cache)
+        case.launch(
+            scores, 1, cache=reference_cache, kernel=_prefill_block_score_kernel
+        )
         expected = _topk_with_padding(
             scores.flatten(0, 1), 16, seq_lens=None, enable_pdl=False
         ).view_as(actual)
@@ -341,3 +357,72 @@ def test_public_prefill_indexer_matches_single_partition(name):
             new_keys.normal_()
             graph.replay()
             check(actual)
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_prefill_matches_frozen_parent(name):
+    """Compare exact scores and top-k against the original pre-partition loop."""
+    torch.manual_seed(9271)
+    case = make_inputs(name)
+    width = max(2049, case.table.shape[1])
+    expanded = torch.zeros(
+        len(case.query_lengths), width, dtype=torch.int32, device="cuda"
+    )
+    expanded[:, : case.table.shape[1]] = case.table
+    case.table = expanded
+    shape = (*case.query.shape[:2], width)
+    parent = torch.empty(shape, dtype=torch.float32, device="cuda")
+    candidate = torch.empty_like(parent)
+
+    def score_both():
+        case.launch(
+            parent, 1, cache=case.cache, kernel=parent_prefill_block_score_kernel
+        )
+        case.launch(candidate, 64, cache=case.cache, kernel=_prefill_block_score_kernel)
+
+    def check_both():
+        torch.testing.assert_close(candidate, parent, rtol=0, atol=0)
+        parent_topk = _topk_with_padding(
+            parent.flatten(0, 1), 16, seq_lens=None, enable_pdl=False
+        )
+        candidate_topk = _topk_with_padding(
+            candidate.flatten(0, 1), 16, seq_lens=None, enable_pdl=False
+        )
+        torch.testing.assert_close(candidate_topk, parent_topk, rtol=0, atol=0)
+
+    score_both()
+    check_both()
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        score_both()
+    original_prefixes = case.prefix_lengths.copy()
+    with assert_no_triton_compile():
+        for shrink, magnitude in ((129, 0.1), (17, 1.0), (0, 8.0)):
+            case.query.normal_().mul_(magnitude)
+            case.prefix_lengths = [max(0, p - shrink) for p in original_prefixes]
+            case.prefixes.copy_(
+                torch.tensor(case.prefix_lengths, dtype=torch.int32, device="cuda")
+            )
+            case.lengths.copy_(
+                case.prefixes
+                + torch.tensor(case.query_lengths, dtype=torch.int32, device="cuda")
+            )
+            graph.replay()
+            check_both()
+    print(
+        "PREFILL_PARENT "
+        + json.dumps(
+            {
+                "case": name,
+                "passed": True,
+                "parent_sha": "c89241782032a8bf1a0d47bcdd2a965f98c76749",
+                "partitions": 64,
+                "table_width": width,
+                "graph_replays": 3,
+                "exact_scores": True,
+                "exact_topk": True,
+                "specialization_reused": True,
+            }
+        ),
+        flush=True,
+    )
