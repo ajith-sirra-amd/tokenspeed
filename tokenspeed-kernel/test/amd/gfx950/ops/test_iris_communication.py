@@ -1693,6 +1693,7 @@ def _arrms_hint_worker_main(rank: int, world_size: int, port: int) -> None:
                         HIDDEN_SIZE=hidden,
                         BLOCK_SIZE=triton.next_power_of_2(hidden),
                         EPS=_ARRMS_EPS,
+                        ROUND_REDUCTION_TO_INPUT_DTYPE=False,
                         num_warps=8,
                     )
                     state._ctx.device_barrier()

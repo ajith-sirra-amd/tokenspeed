@@ -1822,6 +1822,7 @@ def iris_pull_oneshot_rmsnorm(
     HIDDEN_SIZE: tl.constexpr,
     BLOCK_SIZE: tl.constexpr,
     EPS: tl.constexpr,
+    ROUND_REDUCTION_TO_INPUT_DTYPE: tl.constexpr,
     PEER_LOAD_HINT: tl.constexpr = None,
 ):
     """All-reduce each row, add its residual, and apply weighted RMSNorm.
@@ -1830,6 +1831,8 @@ def iris_pull_oneshot_rmsnorm(
     rank_stride. Compute the reduction, residual addition and norm in FP32;
     write residual_out_ptr and norm_out_ptr at their supplied dtypes. The caller
     must synchronize input publication and completion of all peer reads.
+    ROUND_REDUCTION_TO_INPUT_DTYPE rounds the peer sum once before adding the
+    residual, matching the row-owned BF16 path. False retains an FP32 peer sum.
     """
     row = tl.program_id(0)
     if row >= M:
@@ -1852,6 +1855,9 @@ def iris_pull_oneshot_rmsnorm(
             other=0.0,
             hint=PEER_LOAD_HINT,
         ).to(tl.float32)
+
+    if ROUND_REDUCTION_TO_INPUT_DTYPE:
+        acc = acc.to(input_sym_ptr.type.element_ty).to(tl.float32)
 
     residual = tl.load(residual_ptr + row_offsets, mask=mask, other=0.0).to(tl.float32)
     residual_out = acc + residual
@@ -1940,6 +1946,7 @@ def iris_pull_oneshot_rmsnorm_persistent(
     HIDDEN_SIZE: tl.constexpr,
     BLOCK_SIZE: tl.constexpr,
     EPS: tl.constexpr,
+    ROUND_REDUCTION_TO_INPUT_DTYPE: tl.constexpr,
     PEER_LOAD_HINT: tl.constexpr = None,
 ):
     """Process several all-reduce/residual/RMSNorm rows per workgroup.
@@ -1975,6 +1982,9 @@ def iris_pull_oneshot_rmsnorm_persistent(
                 other=0.0,
                 hint=PEER_LOAD_HINT,
             ).to(tl.float32)
+
+        if ROUND_REDUCTION_TO_INPUT_DTYPE:
+            acc = acc.to(input_sym_ptr.type.element_ty).to(tl.float32)
 
         residual = tl.load(residual_ptr + row_offsets, mask=mask, other=0.0).to(
             tl.float32

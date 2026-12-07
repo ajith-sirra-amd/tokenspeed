@@ -1224,6 +1224,7 @@ class IrisAllReduceResidualRMSNorm(object):
             HIDDEN_SIZE=self.hidden_dim,
             BLOCK_SIZE=BLOCK_SIZE,
             EPS=eps,
+            ROUND_REDUCTION_TO_INPUT_DTYPE=False,
             PEER_LOAD_HINT=self._peer_load_hint,
             num_warps=8,
         )

@@ -203,3 +203,28 @@ Keep the public trace corpus, AgentX version, concurrency, measurement duration,
 prefill budget and speculative settings fixed when comparing BF16 and FP8 runs.
 Preserve the complete GSM8K result and distinguish numerical changes from
 transport corruption or mismatched cache-write/read scales.
+
+
+### Iris reduction comparison at the MiniMax hidden width
+
+The isolated `kernels` experiment on the Iris probe branch uses TP4 or TP8 and
+hidden width 6,144. It compares the selected row-owned reduction, which launches
+once per 128-row window, with the existing ordinary and persistent staged pull plus residual RMSNorm.
+Both staged measurements includes its input copy and both publication/completion
+barriers. Production path selection is unchanged.
+
+The numerical contracts differ in the existing implementations: row ownership
+rounds the peer sum to BF16 before the residual add, while staged pull retains
+FP32. An explicit compile-time rounding argument lets this diagnostic preserve
+the row-owned contract. Existing staged callers pass false to retain their
+behavior. The probe checks that false also matches its independent FP32
+reference and that the test inputs expose the rounding difference.
+
+All three timed paths require exact BF16 residual output and at most one BF16 step
+of normalized-output difference against an independent reference. Cases cover
+64, 128, 129, 256, 257, 512, 1,024 and 2,048 rows, changing graph inputs and a
+late rank on each replay. Every rank writes six interleaved timing samples per
+path from 32-call graphs. These are warm-input multi-GPU operator diagnostics;
+they do not measure serving TPS or MI355X performance. The 128-row progress
+bound is unchanged. Future serving integration still needs model accuracy and
+memory release/resume validation.

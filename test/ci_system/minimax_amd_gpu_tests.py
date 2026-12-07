@@ -244,6 +244,61 @@ def main() -> None:
             else 1
         ),
     )
+    if args.phase == "kernels":
+        tp = int(os.environ["MINIMAX_TP"])
+        if len(eligible) < tp:
+            raise RuntimeError(f"Iris probe requires {tp} idle GPUs")
+        environment = dict(os.environ)
+        environment.update(
+            ROCR_VISIBLE_DEVICES=",".join(map(str, eligible[:tp])),
+            HIP_VISIBLE_DEVICES=",".join(map(str, range(tp))),
+            CUDA_VISIBLE_DEVICES=",".join(map(str, range(tp))),
+            MINIMAX_IRIS_REPORT_DIR=str(args.output),
+        )
+        suite = f"iris-probe-tp{tp}"
+        xml = args.output / f"{suite}.xml"
+        with (args.output / f"{suite}.log").open("w") as log:
+            process = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    "-v",
+                    "-s",
+                    "--tb=short",
+                    f"--junitxml={xml}",
+                    str(ROOT / "amd/gfx950/ops/test_minimax_iris_probe.py")
+                    + f"::test_minimax_iris_paths[{tp}]",
+                ],
+                env=environment,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=1200,
+                check=False,
+            )
+        cases = list(ET.parse(xml).iter("testcase")) if xml.exists() else []
+        passed = sum(
+            not any(c.find(tag) is not None for tag in ("skipped", "error", "failure"))
+            for c in cases
+        )
+        success = process.returncode == 0 and len(cases) == passed == 1
+        (args.output / "kernel-results.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "suite": suite,
+                        "returncode": process.returncode,
+                        "passed": passed,
+                        "success": success,
+                    }
+                ],
+                indent=2,
+            )
+            + "\n"
+        )
+        if not success:
+            raise SystemExit(1)
+        return
     if args.phase in ("gemm_check", "gemm_tune"):
         mode = "check" if args.phase == "gemm_check" else "tune"
         environment = dict(os.environ)
@@ -294,27 +349,6 @@ def main() -> None:
         if args.phase == "conversion"
         else SUITES
     )
-    if args.phase == "kernels":
-        probe = "amd/gfx950/ops/test_minimax_prefill_partition.py"
-        suites = [
-            (
-                f"prefill-partition-{case}",
-                [
-                    f"{probe}::test_prefill_partition_scores_graph_and_timing[{case}]",
-                    "-s",
-                ],
-            )
-            for case in (
-                "tiny",
-                "far_page",
-                "ragged",
-                "cold_2048",
-                "heads4_128k",
-                "long_128k",
-                "long_512k",
-                "ragged_c64",
-            )
-        ]
     if args.phase in (
         "experts",
         "smoke",
