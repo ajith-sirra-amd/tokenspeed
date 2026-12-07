@@ -23,12 +23,14 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import hashlib
 import json
 import math
 import os
 import signal
 import subprocess
+import tempfile
 from importlib.metadata import version
 from pathlib import Path
 
@@ -49,7 +51,42 @@ def client_environment(root: Path) -> dict[str, str]:
         HF_HOME=str(root / "hf"),
         HF_HUB_CACHE=str(root / "hf/hub"),
         HF_DATASETS_CACHE=str(root / "hf/datasets"),
+        AIPERF_DATASET_MMAP_CACHE_DIR=str(root / "dataset-mmap"),
+        AIPERF_DATASET_MMAP_BASE_PATH=str(root / "mmap"),
         TOKENIZERS_PARALLELISM="false",
+    )
+
+
+def check_client_cache(output: Path) -> None:
+    """Exercise the stock client's cache lock before allocating model GPUs."""
+    from aiperf.common.environment import Environment
+    from aiperf.dataset.mmap_cache import acquire_cache_lock, cache_dir
+
+    if version("agentx-harness") != CLIENT_VERSION:
+        raise ValueError("Unexpected AgentX client version")
+    # Require explicit paths: the container user has no writable home directory.
+    for name in ("AIPERF_DATASET_MMAP_CACHE_DIR", "AIPERF_DATASET_MMAP_BASE_PATH"):
+        if not os.environ.get(name):
+            raise ValueError(f"Missing writable client cache setting: {name}")
+    paths = (cache_dir(), Path(Environment.DATASET.MMAP_BASE_PATH))
+    for path in paths:
+        path.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=path) as stream:
+            stream.write(b"MiniMax AgentX cache preflight")
+            stream.flush()
+
+    async def check_lock():
+        async with acquire_cache_lock("minimax-cache-preflight"):
+            pass
+
+    asyncio.run(check_lock())
+    output.mkdir(parents=True, exist_ok=True)
+    (output / "agentic-cache-preflight.json").write_text(
+        json.dumps(
+            {"passed": True, "cache_dir": str(paths[0]), "mmap_base": str(paths[1])},
+            indent=2,
+        )
+        + "\n"
     )
 
 
@@ -79,6 +116,7 @@ def prepare_dataset(output: Path) -> None:
     from datasets import load_dataset
     from huggingface_hub import hf_hub_download
 
+    check_client_cache(output)
     if version("agentx-harness") != CLIENT_VERSION:
         raise ValueError("Unexpected AgentX client version")
     check_dataset_revision()
@@ -294,7 +332,17 @@ def run_agentic(base: str, output: Path, model_path: Path, *, tp: int) -> None:
     )
     reports = list((output / "agentx-artifacts").rglob("profile_export_aiperf.json"))
     if len(reports) != 1:
-        raise ValueError(f"Expected one AgentX report, got {len(reports)}")
+        (output / "agentic-client-status.json").write_text(
+            json.dumps(
+                {"client_exit_code": status, "reports": len(reports), "passed": False},
+                indent=2,
+            )
+            + "\n"
+        )
+        print((output / "agentic-client.log").read_text()[-12000:], flush=True)
+        raise ValueError(
+            f"AgentX exited {status}; expected one report, got {len(reports)}"
+        )
     summary = summarize_report(
         json.loads(reports[0].read_text()), tp=tp, requested_seconds=DURATION_SECONDS
     )
@@ -312,10 +360,15 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--prepare", action="store_true")
+    modes.add_argument("--check-client-cache", action="store_true")
     modes.add_argument("--check-revision", action="store_true")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    if args.prepare:
+    if args.check_client_cache:
+        if args.output is None:
+            parser.error("--check-client-cache requires --output")
+        check_client_cache(args.output)
+    elif args.prepare:
         if args.output is None:
             parser.error("--prepare requires --output")
         prepare_dataset(args.output)

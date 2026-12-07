@@ -20,9 +20,38 @@
 
 """Reject incomplete AgentX measurements and respect exported metric units."""
 
-from test.ci_system.minimax_amd_agentx import summarize_report
+import json
+import subprocess
+import sys
+from test.ci_system.minimax_amd_agentx import client_environment, summarize_report
 
 import pytest
+
+
+def test_stock_client_cache_preflight(tmp_path):
+    pytest.importorskip("aiperf")
+    output = tmp_path / "results"
+    command = [
+        sys.executable,
+        "-m",
+        "test.ci_system.minimax_amd_agentx",
+        "--check-client-cache",
+        "--output",
+        str(output),
+    ]
+    env = client_environment(tmp_path)
+    subprocess.run(command, env=env, check=True, capture_output=True, text=True)
+    result = json.loads((output / "agentic-cache-preflight.json").read_text())
+    assert result["passed"]
+    assert result["cache_dir"] == str(tmp_path / "dataset-mmap")
+    assert result["mmap_base"] == str(tmp_path / "mmap")
+    assert (tmp_path / "dataset-mmap/minimax-cache-preflight.lock").is_file()
+
+    # A missing setting must fail before accepting an unwritable default cache.
+    del env["AIPERF_DATASET_MMAP_CACHE_DIR"]
+    failure = subprocess.run(command, env=env, capture_output=True, text=True)
+    assert failure.returncode != 0
+    assert "Missing writable client cache setting" in failure.stderr
 
 
 def report():
