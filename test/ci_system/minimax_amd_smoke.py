@@ -213,7 +213,7 @@ def run_smoke(
         "--attention-backend",
         attention_backend(),
         "--moe-backend",
-        "aiter_nvfp4",
+        "aiter_mxfp8",
         "--max-model-len",
         str(context_limit),
         "--max-total-tokens",

@@ -5,11 +5,12 @@ The manual MiniMax AMD validation workflow accepts `decoding=target` or
 three draft tokens, and greedy target verification. The same serving harness
 can exercise eager, decode-graph, and prefill-and-decode-graph execution.
 
-This experimental branch explicitly selects `aiter_nvfp4` experts and FP8 KV
-storage. It retains the original prefill index kernel. The native provider's
-arithmetic, routing, graph and memory lifecycle tests have passed separately;
-full-model serving and accuracy remain prerequisites for any performance claim.
-The upstream implementation expands packed NVFP4 weights into F16 arithmetic.
+This control branch selects the existing `aiter_mxfp8` experts and FP8 main KV
+storage, retaining BF16 index keys and the original prefill index kernel. It
+uses the same full AITER source environment as the native-expert experiment,
+so matching runs can separate dependency changes from expert-provider changes.
+The native provider remains registered at reference priority and is not selected
+by this server command. Full-model validation is required for the new dependency.
 
 The pinned serving image lacks `aiter.ops.moe_nvfp4`. This branch therefore uses
 a separate environment with full AITER source at
@@ -20,11 +21,10 @@ package metadata still describes the image wheel; `aiter.__file__` and the
 source manifest identify the actual dependency override. The accepted serving
 environment and sparse native-probe environment are separate directories.
 
-First repeat the native operator suites with this full dependency environment,
-then exercise TP4 and TP8 serving, graph execution and full GSM8K. Other AMD
-operator regressions run before model startup. Runtime default dispatch and
-NVIDIA provider selection remain unchanged; this harness opts into the new
-provider through the existing server flag.
+Compare this control against the native branch with identical model, cache,
+TP, graph, sampling and client settings. The selected expert provider is the
+only server-command difference. Other AMD operator regressions run before model
+startup. Runtime default dispatch and NVIDIA provider selection remain unchanged.
 
 Start with the short `smoke` check. After generation and the three chat answers
 pass, use `paths` to check repeated prefixes, streaming, mixed request lengths,
