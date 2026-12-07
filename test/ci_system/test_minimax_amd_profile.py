@@ -22,10 +22,18 @@
 
 import gzip
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
-from minimax_amd_profile import check_profile_started, read_trace, summarize_kernels
+from minimax_amd_profile import (
+    check_profile_started,
+    read_trace,
+    runtime_inventory,
+    summarize_kernels,
+)
 
 
 def test_profile_start_accepts_the_gateway_engine_acknowledgement():
@@ -171,3 +179,24 @@ def test_stage_capture_requires_prefill_and_decode_for_every_rank(tmp_path):
     )
     assert summary["total_kernel_ms"] == 2
     assert summary["tp_ranks"] == [0]
+
+
+def test_runtime_inventory_keeps_only_profiler_settings():
+    environment = {
+        **os.environ,
+        "HSA_TOOLS_DISABLE_REGISTER": "0",
+        "UNRELATED_SECRET": "excluded",
+    }
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import sys; sys.stdin.read()"],
+        stdin=subprocess.PIPE,
+        env=environment,
+    )
+    try:
+        records = runtime_inventory()
+        record = next(item for item in records if item["pid"] == child.pid)
+        assert record["environment"]["HSA_TOOLS_DISABLE_REGISTER"] == "0"
+        assert "UNRELATED_SECRET" not in record["environment"]
+        assert "excluded" not in json.dumps(record)
+    finally:
+        child.communicate(timeout=10)

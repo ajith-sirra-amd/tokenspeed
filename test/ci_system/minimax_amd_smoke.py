@@ -243,6 +243,7 @@ def run_smoke(
             environment["TOKENSPEED_DATA_PLANE_SYNC_DEBUG"] = "error"
         if validation == "profile":
             environment["HSA_TOOLS_DISABLE_REGISTER"] = "0"
+            environment["KINETO_LOG_LEVEL"] = "0"
         (output / "validation-environment.json").write_text(
             json.dumps(
                 {
@@ -251,6 +252,8 @@ def run_smoke(
                         "TOKENSPEED_JIT_COMPILE_CHECK",
                         "TOKENSPEED_DATA_PLANE_SYNC_DEBUG",
                         "AITER_FLYDSL_FORCE_REDUCE",
+                        "HSA_TOOLS_DISABLE_REGISTER",
+                        "KINETO_LOG_LEVEL",
                     )
                 },
                 indent=2,

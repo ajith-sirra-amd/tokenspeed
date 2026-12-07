@@ -32,6 +32,54 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import psutil
+
+
+def runtime_inventory() -> list[dict]:
+    """Inspect our serving children, retaining only profiler settings and libraries."""
+    records = []
+    for process in psutil.Process().children(recursive=True):
+        try:
+            environment = process.environ()
+            libraries = sorted(
+                {
+                    mapping.path
+                    for mapping in process.memory_maps()
+                    if any(
+                        name in mapping.path
+                        for name in (
+                            "libamdhip",
+                            "libhsa-runtime",
+                            "roctracer",
+                            "rocprofiler",
+                            "libtorch",
+                            "memory_saver",
+                        )
+                    )
+                }
+            )
+            records.append(
+                {
+                    "pid": process.pid,
+                    "name": process.name(),
+                    "environment": {
+                        name: environment.get(name)
+                        for name in (
+                            "HSA_TOOLS_DISABLE_REGISTER",
+                            "ROCPROFILER_REGISTER_ENABLED",
+                            "ROCP_TOOL_LIBRARIES",
+                            "KINETO_LOG_LEVEL",
+                            "LD_PRELOAD",
+                        )
+                    },
+                    "libraries": libraries,
+                }
+            )
+        except psutil.NoSuchProcess:
+            # A short-lived helper may exit between discovery and inspection.
+            continue
+    return records
+
 
 def check_profile_started(response: dict) -> None:
     """Require the gateway to start profiling on our one engine replica."""
@@ -190,6 +238,9 @@ def profile_server(
     send(prefix, 1)
     warmup = workload(16)
     (output / "profile-warmup.json").write_text(json.dumps(warmup, indent=2))
+    (output / "profile-runtime.json").write_text(
+        json.dumps(runtime_inventory(), indent=2)
+    )
     trace_dir = output / "traces"
     capture = {
         "output_dir": str(trace_dir),
