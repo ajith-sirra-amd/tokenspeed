@@ -142,17 +142,6 @@ jobs:
           path: ${{ steps.verify_runner.outputs.results_dir }}
           if-no-files-found: error
           retention-days: 14
-      - name: Recover retained MI350X diagnostic reports
-        if: always() && steps.verify_runner.outcome == 'success' && inputs.runner_label == 'mi350x-02' && inputs.phase == 'paths'
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: minimax-mi350x-retained-reports-${{ github.run_id }}
-          path: |
-            ${{ steps.verify_runner.outputs.results_root }}/47793286846
-            ${{ steps.verify_runner.outputs.results_root }}/47793933490
-          if-no-files-found: error
-          retention-days: 14
       - name: Preserve compact reports in logs if artifact storage is unavailable
         if: always()
         run: |
