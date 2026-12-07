@@ -23,9 +23,145 @@
 import json
 import subprocess
 import sys
-from test.ci_system.minimax_amd_agentx import client_environment, summarize_report
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from test.ci_system.minimax_amd_agentx import (
+    client_environment,
+    client_progress,
+    summarize_report,
+    wait_for_client,
+)
+from threading import Thread
 
 import pytest
+
+
+@pytest.fixture
+def metrics_server():
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/missing":
+                self.send_error(503)
+                return
+            data = (
+                "# HELP tokenspeed:completion_tokens_total Output tokens\n"
+                'tokenspeed:completion_tokens_total{dp_rank="0"} 1234\n'
+                'tokenspeed:num_requests_running{dp_rank="0"} 17\n'
+                "tokenspeed:num_requests_inflight 21\n"
+                "unrelated_metric 999\n"
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *_args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_progress_reports_new_client_bytes_and_server_counters(
+    tmp_path, metrics_server
+):
+    path = tmp_path / "client.log"
+    path.write_text("WARMUP cache pressure\n")
+    progress, offset = client_progress(path, offset=0, metrics_url=metrics_server)
+    assert progress["client_log_tail"] == "WARMUP cache pressure\n"
+    assert progress["server_metrics"] == [
+        'tokenspeed:completion_tokens_total{dp_rank="0"} 1234',
+        'tokenspeed:num_requests_running{dp_rank="0"} 17',
+        "tokenspeed:num_requests_inflight 21",
+    ]
+    with path.open("a") as stream:
+        stream.write("PROFILING started\n")
+    progress, offset = client_progress(path, offset=offset, metrics_url=metrics_server)
+    assert progress["client_log_tail"] == "PROFILING started\n"
+    assert progress["omitted_log_bytes"] == 0
+    assert offset == path.stat().st_size
+
+
+def test_progress_bounds_output_without_truncating_source(tmp_path, metrics_server):
+    path = tmp_path / "client.log"
+    path.write_bytes(b"x" * 20000 + b"\nlast line\n")
+    progress, offset = client_progress(path, offset=0, metrics_url=metrics_server)
+    assert len(progress["client_log_tail"]) == 16384
+    assert progress["client_log_tail"].endswith("last line\n")
+    assert progress["omitted_log_bytes"] == path.stat().st_size - 16384
+    assert path.stat().st_size == 20011
+    progress, _ = client_progress(path, offset=offset, metrics_url=metrics_server)
+    assert progress["client_log_tail"] == ""
+
+
+@pytest.mark.parametrize("exit_code", [0, 7])
+def test_wait_reports_live_progress_and_preserves_exit_code(
+    tmp_path, metrics_server, exit_code, capsys
+):
+    with (tmp_path / "agentic-client.log").open("w") as log:
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-u",
+                "-c",
+                f"import time; print('WARMUP'); time.sleep(0.15); print('DONE'); raise SystemExit({exit_code})",
+            ],
+            stdout=log,
+        )
+        try:
+            status = wait_for_client(
+                process,
+                tmp_path,
+                metrics_url=metrics_server,
+                timeout_seconds=5,
+                interval_seconds=0.03,
+            )
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+    assert status == exit_code
+    observations = [
+        json.loads(line)
+        for line in (tmp_path / "agentic-progress.jsonl").read_text().splitlines()
+    ]
+    assert any(row["client_exit_code"] is None for row in observations)
+    assert observations[-1]["client_exit_code"] == exit_code
+    assert "WARMUP" in capsys.readouterr().out
+    assert "DONE" in "".join(row["client_log_tail"] for row in observations)
+
+
+def test_wait_timeout_preserves_progress_and_unavailable_metrics(
+    tmp_path, metrics_server
+):
+    with (tmp_path / "agentic-client.log").open("w") as log:
+        process = subprocess.Popen(
+            [sys.executable, "-u", "-c", "import time; time.sleep(30)"], stdout=log
+        )
+        try:
+            with pytest.raises(subprocess.TimeoutExpired):
+                wait_for_client(
+                    process,
+                    tmp_path,
+                    metrics_url=f"{metrics_server}/missing",
+                    timeout_seconds=0.15,
+                    interval_seconds=0.03,
+                )
+        finally:
+            process.kill()
+            process.wait()
+    observations = [
+        json.loads(line)
+        for line in (tmp_path / "agentic-progress.jsonl").read_text().splitlines()
+    ]
+    assert observations
+    assert all("503" in row["metrics_error"] for row in observations)
+    assert all("server_metrics" not in row for row in observations)
 
 
 def test_stock_client_cache_preflight(tmp_path):
