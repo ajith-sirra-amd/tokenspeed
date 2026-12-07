@@ -117,7 +117,9 @@ is added. The query/key math and graph launch geometry stay the same.
 
 The serving regression checks both compact and one-million-token page-table
 capacity against an independent causal block-selection reference for BF16
-and FP8 KV. Serving and accuracy checks must pass before evaluating throughput.
+and FP8 KV. The `paths` phase explicitly runs these tests as `msa-serving`
+before starting the model. Serving and accuracy checks must pass before
+evaluating throughput.
 
 The probe checks exact score equality after changing query values and shrinking
 and growing sequence lengths in captured graphs, including empty padded requests

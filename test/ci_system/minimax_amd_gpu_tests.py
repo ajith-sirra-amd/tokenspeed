@@ -369,6 +369,16 @@ def main() -> None:
             ),
         ]
         suites = model_suites if args.phase == "runtime" else suites + model_suites
+    if args.phase == "paths":
+        # Serving phases replace the general kernel suites with model/expert
+        # checks above. Retain the public MSA launcher's independent reference
+        # checks, including short requests in a one-million-token table.
+        suites += [
+            (
+                "msa-serving",
+                ["ops/test_attention_msa.py", "-k", "prefill_and_decode or qlen4"],
+            )
+        ]
     lanes = [suites[i :: len(eligible)] for i in range(len(eligible))]
     with ThreadPoolExecutor(max_workers=len(eligible)) as pool:
         futures = [
