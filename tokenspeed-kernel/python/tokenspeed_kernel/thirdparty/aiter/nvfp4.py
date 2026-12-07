@@ -20,12 +20,13 @@
 
 """Optional routing adapter for the native NVFP4 experts from AITER #7606.
 
-This module is used by the isolated integration probe. It does not register or
-select a serving provider, and it does not change upstream expert arithmetic.
+This module owns the optional dependency bridge used by the isolated integration
+probe and explicit kernel provider. It does not change upstream expert arithmetic.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import torch
@@ -33,6 +34,34 @@ from tokenspeed_kernel._triton import tl, triton
 
 if TYPE_CHECKING:
     from aiter.ops.moe_nvfp4 import NvFp4MoeWeights
+
+
+@dataclass(frozen=True)
+class AiterNvfp4Weights:
+    """Prepared native weights; all retained tensors belong to the caller's region."""
+
+    native: NvFp4MoeWeights
+
+
+def prepare_native_nvfp4_weights(
+    packed13: torch.Tensor,
+    scales13: torch.Tensor,
+    globals13: torch.Tensor,
+    packed2: torch.Tensor,
+    scales2: torch.Tensor,
+    globals2: torch.Tensor,
+) -> AiterNvfp4Weights:
+    """Shuffle canonical weights without re-quantizing or inverting decode scales.
+
+    ``globals13`` and ``globals2`` already contain the loader's reciprocal
+    checkpoint multipliers. Call inside the CPU-backed weights region so the
+    upstream shuffles and any global-scale copies release/resume with the bank.
+    """
+    from aiter.ops.moe_nvfp4 import NvFp4MoeWeights
+
+    return AiterNvfp4Weights(
+        NvFp4MoeWeights(packed13, scales13, packed2, scales2, globals13, globals2)
+    )
 
 
 @triton.jit(

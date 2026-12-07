@@ -212,3 +212,20 @@ through 1, 17, 256 and 2,048 rows and requires zero ordinary allocator bytes,
 restored persistent addresses/data and identical resumed output. The adapter
 owns no persistent GPU tensors. AITER #7606 remains the source of the expert
 kernels; this experiment covers TokenSpeed's routing boundary.
+
+### Native NVFP4 registry and loader qualification
+
+The provider branch retains all 22 raw/adapter checks and adds eleven public-API
+cases, for 33 suites. Four cases select `aiter_nvfp4` through `moe_plan`, prepare
+canonical weights with `moe_process_weights`, and execute with `moe_apply` at
+TP4/TP8 decode/prefill geometries. They check unchanged automatic MXFP8 selection,
+packed storage, preserved global scales, independent arithmetic, exact eager
+versus graph output, changed masks and empty input. Six rejection cases cover
+EP, activation parameters, layout and repeated live IDs.
+
+A separate public-API lifecycle case grows through four batch sizes and three
+release/resume cycles each. It requires restored parameter/input pointers and
+data, identical resumed output, and zero ordinary allocator bytes after release.
+This branch registers an explicit experimental provider; the workflow still
+qualifies it in the isolated expert environment. It does not switch a model
+server to native experts or establish full-model accuracy or throughput.

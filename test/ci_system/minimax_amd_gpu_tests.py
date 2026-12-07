@@ -362,6 +362,27 @@ def main() -> None:
             )
             for case in ("masks4", "masks7", "strided", "far_stride", "far_columns")
         ]
+        provider = "amd/gfx950/ops/moe/test_minimax_native_nvfp4_provider.py"
+        suites += [
+            (
+                f"nvfp4-provider-{shape}",
+                [f"{provider}::test_native_provider_registry_graph[{shape}]", "-s"],
+            )
+            for shape in ("tp4_decode", "tp8_decode", "tp4_prefill", "tp8_prefill")
+        ]
+        suites.append(
+            (
+                "nvfp4-provider-lifecycle",
+                [f"{provider}::test_native_provider_release_resume", "-s"],
+            )
+        )
+        suites += [
+            (
+                f"nvfp4-provider-reject-{case}",
+                [f"{provider}::test_native_provider_rejects_unsupported[{case}]", "-s"],
+            )
+            for case in ("ep", "alpha", "beta", "limit", "layout", "repeated_ids")
+        ]
     if args.phase in (
         "runtime",
         "smoke",

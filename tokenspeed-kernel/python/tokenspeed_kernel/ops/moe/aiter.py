@@ -18,7 +18,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Explicit AMD NVFP4-storage / MXFP8-execution MoE provider."""
+"""AMD canonical NVFP4 experts with MXFP8 and explicit native execution."""
 
 from __future__ import annotations
 
@@ -33,6 +33,11 @@ from tokenspeed_kernel.thirdparty.aiter.mxfp8 import (
     AiterMxfp8Weights,
     apply_mxfp8_experts,
     prepare_mxfp8_weights,
+)
+from tokenspeed_kernel.thirdparty.aiter.nvfp4 import (
+    AiterNvfp4Weights,
+    apply_native_nvfp4_experts,
+    prepare_native_nvfp4_weights,
 )
 
 
@@ -141,3 +146,98 @@ def aiter_mxfp8_precomputed_moe_apply(
     if x.shape[0] == 0:
         return torch.empty_like(x)
     return apply_mxfp8_experts(x, w._moe_backend_state, topk_weights, topk_ids)
+
+
+def aiter_nvfp4_process_weights(plan: dict, w: torch.nn.Module) -> AiterNvfp4Weights:
+    """Prepare packed NVFP4 in the caller's CPU-backed weights region."""
+    if w.ep_size != 1 or w.w13_input_layout != "concatenated":
+        raise ValueError("Native AITER NVFP4 requires EP=1 and concatenated gate/up")
+    if (
+        plan["activation"] != "swiglu"
+        or w.swiglu_arg is None
+        or w.swiglu_arg.alpha is None
+        or not math.isclose(w.swiglu_arg.alpha, 1.702, abs_tol=1e-6)
+        or w.swiglu_beta != 1.0
+        or w.swiglu_arg.limit != 7.0
+    ):
+        raise ValueError("Native AITER NVFP4 requires alpha=1.702, beta=1, clamp=7")
+    prepared = prepare_native_nvfp4_weights(
+        w.w13_weight,
+        w.w13_weight_scale,
+        w.w13_weight_scale_2,
+        w.w2_weight,
+        w.w2_weight_scale,
+        w.w2_weight_scale_2,
+    )
+    native = prepared.native
+    w.w13_weight.data = native.w13
+    w.w2_weight.data = native.w2
+    w.w13_weight_scale.data = native.s13
+    w.w2_weight_scale.data = native.s2
+    w.w13_weight_scale_2.data = native.g13
+    w.w2_weight_scale_2.data = native.g2
+    w._moe_backend_state = prepared
+    return prepared
+
+
+@register_kernel(
+    "moe",
+    "apply",
+    name="aiter_nvfp4_precomputed_moe_apply",
+    solution="aiter_nvfp4",
+    weight_preprocessor=aiter_nvfp4_process_weights,
+    availability=_aiter_available,
+    capability=CapabilityRequirement(
+        vendors=frozenset({"amd"}),
+        min_arch_version=ArchVersion(9, 5),
+        max_arch_version=ArchVersion(9, 5),
+    ),
+    signatures=format_signatures("x", "dense", {torch.bfloat16}),
+    traits={
+        "weight_dtype": frozenset({"nvfp4"}),
+        "activation": frozenset({"swiglu"}),
+        "swiglu_form": frozenset({"generalized"}),
+        "activation_clamped": frozenset({True}),
+        "routing_mode": frozenset({"precomputed_topk"}),
+        "expert_id_repeats": frozenset({False}),
+        "topk_weights_dtype": frozenset({torch.float32}),
+        "supports_finalize": frozenset({True}),
+        "supports_deferred_finalize": frozenset({False}),
+        "supports_ep": frozenset({False}),
+        "ep_size": frozenset({1}),
+        "supports_all_to_all_ep": frozenset({False}),
+        "ispp_alignment": frozenset({128}),
+        "hidden_alignment": frozenset({256}),
+        "internal_activation_dtype": frozenset({"input"}),
+        "supports_bias": frozenset({False}),
+        "combine_order": frozenset({"rank"}),
+    },
+    # Keep automatic selection on the validated MXFP8 implementation. This
+    # original-weight comparison provider is selected explicitly until measured.
+    priority=Priority.REFERENCE,
+)
+def aiter_nvfp4_precomputed_moe_apply(
+    plan: dict,
+    x: torch.Tensor,
+    w: torch.nn.Module,
+    router_logits: torch.Tensor | None,
+    topk_weights: torch.Tensor,
+    topk_ids: torch.Tensor,
+    num_tokens_global: int | None,
+    max_num_tokens_per_gpu: int | None,
+    do_finalize: bool,
+    enable_pdl: bool,
+) -> torch.Tensor:
+    """Apply native packed experts with supplied routes; TS owns TP reduction.
+
+    The upstream kernels expand packed NVFP4 weights into F16 arithmetic.
+    Precomputed routing makes router logits unnecessary; EP=1 has no global
+    token-count contract. Deferred finalization and PDL are unsupported.
+    """
+    if not do_finalize or enable_pdl:
+        raise ValueError("Native AITER NVFP4 requires finalized output without PDL")
+    if not isinstance(w._moe_backend_state, AiterNvfp4Weights):
+        raise RuntimeError("Native AITER NVFP4 expert weights are not prepared")
+    return apply_native_nvfp4_experts(
+        x, w._moe_backend_state.native, topk_weights, topk_ids
+    )

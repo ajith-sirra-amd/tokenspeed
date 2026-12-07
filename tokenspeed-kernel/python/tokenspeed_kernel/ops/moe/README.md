@@ -1252,3 +1252,24 @@ Install a compatible optional AITER/FlyDSL stack. Bring-up explicitly uses
 does not claim batch invariance. Deferred finalization, PDL and expert-parallel
 execution are rejected. Prepare weights inside the caller's CPU-backed weights
 region; the retained layout metadata shares that region's storage.
+
+The experimental `aiter_nvfp4` solution preserves the packed NVFP4 checkpoint
+and its per-16 E4M3 scales. It wraps the native gfx950 expert kernels from
+[AITER #7606](https://github.com/ROCm/aiter/pull/7606), which expand weights
+into F16 arithmetic with FP32 accumulation; this is not FP4 matrix arithmetic.
+It requires alpha 1.702, beta 1, clamp 7, EP=1, distinct live route IDs, BF16
+inputs and FP32/int32 routes. Padding receives distinct unused expert IDs and
+zero weights; fully padded NaN input rows are cleared before expert evaluation.
+
+Use explicit `solution="aiter_nvfp4"` selection. Its reference priority keeps
+the current MXFP8 implementation preferred automatically. NVIDIA capability
+selection is unchanged. Weight preparation applies the native shuffle without
+requantizing or inverting the loader's already-reciprocated global multipliers.
+All retained weights/scales and shuffle allocations belong to the caller's
+CPU-backed weights region. TP reduction stays with TokenSpeed.
+
+The isolated provider probe uses pinned AITER source and an explicit deterministic
+stage-2 reduction table. The existing FlyDSL reduction flag does not select that
+table. Full-model dependency, loader, accuracy and performance checks remain
+necessary before serving qualification; the probe environment is separate from
+the validated serving stack.
