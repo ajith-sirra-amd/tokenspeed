@@ -124,7 +124,10 @@ has a separate 9,000-second deadline.
 
 Every 30 seconds the wrapper prints new client log output and selected server
 request/token counters, and appends a timestamped `agentic-progress.jsonl`
-record. An unavailable metrics endpoint is recorded as a telemetry error, not
+record. For AgentX, the enclosing GPU test runner inherits stdout so those
+messages reach Actions directly. Detailed `agentic-client.log`, `server.log`
+and JSON reports remain in the result artifact; there is no redundant outer
+`smoke.log` for this phase. An unavailable metrics endpoint is recorded as a telemetry error, not
 as zero throughput or a benchmark failure. These lifetime counters include
 warmup and are diagnostic only; use the final profiling-window export for
 throughput comparisons. The full client log is preserved, even when a verbose

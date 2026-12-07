@@ -32,6 +32,7 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from pathlib import Path
 from test.ci_system.minimax_amd_host_admission import read_admission
 
@@ -407,7 +408,14 @@ def main() -> None:
         "agentic_paths",
         "agentic",
     ):
-        with (args.output / "smoke.log").open("w") as log:
+        # AgentX writes its detailed client/server logs and progress JSONL
+        # itself. Inherit stdout here so its heartbeat reaches Actions rather
+        # than disappearing into another enclosing log file.
+        with (
+            nullcontext()
+            if args.phase == "agentic"
+            else (args.output / "smoke.log").open("w")
+        ) as log:
             subprocess.run(
                 [
                     sys.executable,
