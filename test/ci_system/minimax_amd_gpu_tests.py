@@ -243,6 +243,26 @@ def main() -> None:
             HIP_VISIBLE_DEVICES="0",
             CUDA_VISIBLE_DEVICES="0",
         )
+        if mode == "check":
+            with (args.output / "gemm-regression.log").open("w") as log:
+                subprocess.run(
+                    [
+                        sys.executable,
+                        "-m",
+                        "pytest",
+                        "-q",
+                        str(
+                            ROOT
+                            / "amd/gfx950/ops/gemm/test_gluon_mxfp8_decode_gfx950.py"
+                        ),
+                        f"--junitxml={args.output / 'gemm-regression.xml'}",
+                    ],
+                    env=environment,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    check=True,
+                    timeout=1200,
+                )
         with (args.output / "gemm-probe.log").open("w") as log:
             subprocess.run(
                 [

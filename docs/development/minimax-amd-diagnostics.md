@@ -53,6 +53,16 @@ outside this initial sweep. Preserve `gemm-results.json` and its individual timi
 samples; an isolated kernel improvement still needs serving and accuracy checks.
 Use `gemm_check` on MI350X, then `gemm_tune` on MI355X for performance decisions.
 
+The selected native UE8M0 settings now cover the 32- and 256-row buckets of
+these four TP4 shapes. The shared gate/up shape also serves TP8's QKV/index
+projection. Other buckets retain their existing settings. FP32 K128-scale
+dispatch has a separate table and does not inherit these new entries.
+`gemm_check` first runs the decode regression suite: bucket boundaries,
+changing-input graph replay, compilation reuse, both scale contracts, and
+repeated memory release/resume after scratch growth. Its JUnit report and
+log accompany the isolated candidate results. Fresh TP4/TP8 serving checks,
+full GSM8K and a serving benchmark are still required to establish a gain.
+
 
 ### Million-token and Host L2 validation
 
