@@ -20,10 +20,94 @@
 
 """Full evaluation gates must reject partial or inconsistent saved answers."""
 
+import hashlib
+import socket
+import urllib.error
+import urllib.request
 from copy import deepcopy
-from test.ci_system.minimax_amd_accuracy import TEST_SIZE, validate_report
+from test.ci_system.minimax_amd_accuracy import TEST_SIZE, task_asset, validate_report
 
 import pytest
+
+
+def test_task_cache_verifies_original_bytes_and_survives_missing_source(tmp_path):
+    content = b"task: gsm8k\n"
+    source = tmp_path / "source.yaml"
+    source.write_bytes(content)
+    digest = hashlib.sha256(content).hexdigest()
+    cache = tmp_path / "cache"
+    assert task_asset(source.as_uri(), digest, cache) == content
+    source.unlink()
+    assert task_asset(source.as_uri(), digest, cache) == content
+    (cache / digest).write_bytes(b"changed task")
+    with pytest.raises(ValueError, match="cached content"):
+        task_asset(source.as_uri(), digest, cache)
+
+
+def test_task_checksum_failure_never_populates_cache(tmp_path):
+    source = tmp_path / "source.yaml"
+    source.write_bytes(b"changed task")
+    digest = hashlib.sha256(b"expected task").hexdigest()
+    cache = tmp_path / "cache"
+    with pytest.raises(ValueError, match="Unexpected content"):
+        task_asset(source.as_uri(), digest, cache)
+    assert not cache.exists()
+    with pytest.raises(ValueError, match="SHA256"):
+        task_asset(source.as_uri(), "../untrusted", cache)
+
+
+@pytest.mark.parametrize("failure", ["dns", "timeout", "http503"])
+def test_task_download_recovers_from_temporary_network_failure(
+    tmp_path, monkeypatch, failure
+):
+    source = tmp_path / "source.yaml"
+    content = b"pinned task"
+    source.write_bytes(content)
+    original = urllib.request.urlopen
+    attempts = []
+
+    def network(url, *, timeout):
+        attempts.append(url)
+        if len(attempts) == 1:
+            if failure == "dns":
+                raise urllib.error.URLError(
+                    socket.gaierror(socket.EAI_AGAIN, "temporary DNS")
+                )
+            if failure == "timeout":
+                raise TimeoutError("temporary timeout")
+            raise urllib.error.HTTPError(url, 503, "unavailable", {}, None)
+        return original(url, timeout=timeout)
+
+    monkeypatch.setattr(urllib.request, "urlopen", network)
+    assert (
+        task_asset(
+            source.as_uri(), hashlib.sha256(content).hexdigest(), tmp_path / "cache"
+        )
+        == content
+    )
+    assert len(attempts) == 2
+
+
+@pytest.mark.parametrize(
+    "failure,count", [("dns", 3), ("http404", 1), ("unknown_host", 1)]
+)
+def test_task_download_stops_after_bounded_or_permanent_failure(
+    tmp_path, monkeypatch, failure, count
+):
+    attempts = []
+
+    def network(url, *, timeout):
+        attempts.append(url)
+        if failure == "http404":
+            raise urllib.error.HTTPError(url, 404, "missing", {}, None)
+        code = socket.EAI_AGAIN if failure == "dns" else socket.EAI_NONAME
+        raise urllib.error.URLError(socket.gaierror(code, failure))
+
+    monkeypatch.setattr(urllib.request, "urlopen", network)
+    with pytest.raises(urllib.error.URLError):
+        task_asset("https://example.invalid/task", "a" * 64, tmp_path / "cache")
+    assert len(attempts) == count
+    assert not (tmp_path / "cache").exists()
 
 
 def evaluation():
