@@ -12,6 +12,11 @@ half the BF16 payload. Model accuracy, long-context retrieval and Host-cache
 reuse require separate qualification. Do not infer a throughput gain or a
 full-model FP8-index accuracy pass from the arithmetic probe.
 
+The cache-plan fixtures initialize the real single-worker mapping before
+building attention configuration, as serving does. The non-MSA rejection
+fixture has a matching context limit so it reaches dtype validation. GPU
+release/resume checks run in isolated memory-saver subprocesses.
+
 GSM8K task files are pinned by revision and SHA256. Preparation reuses verified
 original bytes from the runner environment cache before contacting the network;
 the per-run dataset revision edit is applied only to the result copy. Temporary

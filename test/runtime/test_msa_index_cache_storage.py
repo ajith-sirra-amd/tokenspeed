@@ -40,7 +40,11 @@ from tokenspeed.runtime.layers.attention.kv_cache.recipes.ordinary import Ordina
 from tokenspeed.runtime.layers.attention.kv_cache.recipes.plan import pack
 from tokenspeed.runtime.utils.server_args import ServerArgs
 
-register_cuda_ci(est_time=60, suite="runtime-1gpu")
+register_cuda_ci(
+    est_time=60,
+    suite="runtime-1gpu",
+    exclusive_gpu="Runs memory-saver release/resume checks in GPU subprocesses",
+)
 
 
 def runtime_config(path: Path, *, index_dtype: str | None, numerics: str):
@@ -60,6 +64,8 @@ def runtime_config(path: Path, *, index_dtype: str | None, numerics: str):
         disable_prefill_graph=True,
         seed=0,
     )
+    # The serving worker binds its rank before building attention/cache plans.
+    args.mapping.rank = 0
     model = ModelConfig(
         str(path),
         dtype="bfloat16",
@@ -178,6 +184,7 @@ def test_other_models_refuse_msa_storage_option(tmp_path):
         num_hidden_layers=2,
         num_attention_heads=8,
         num_key_value_heads=4,
+        max_position_embeddings=4096,
     )
     config.architectures = ["LlamaForCausalLM"]
     config.save_pretrained(tmp_path)
@@ -225,7 +232,6 @@ def check_release_resume(path: Path, index_dtype: str):
         ), cycle
 
 
-@pytest.mark.exclusive_gpu
 @pytest.mark.parametrize("index_dtype", ["bfloat16", "fp8_e4m3"])
 def test_index_arena_survives_repeated_release(tmp_path, index_dtype):
     if not torch.cuda.is_available():
