@@ -5,6 +5,13 @@ The manual MiniMax AMD validation workflow accepts `decoding=target` or
 three draft tokens, and greedy target verification. The same serving harness
 can exercise eager, decode-graph, and prefill-and-decode-graph execution.
 
+This diagnostic branch's CPU-only `stack` phase recovers the retained full
+GSM8K reports from run 47889894093 after its artifact upload failed with DNS
+`EAI_AGAIN`. It verifies the original source commit, recorded score, sample
+file presence and copied file hashes before re-uploading them. It also audits
+native-NVFP4 module availability in the selected image without allocating GPUs.
+The original evaluation is not rerun or overwritten.
+
 Start with the short `smoke` check. After generation and the three chat answers
 pass, use `paths` to check repeated prefixes, streaming, mixed request lengths,
 cancellation, and later generation. `profile` captures a short prefill/decode

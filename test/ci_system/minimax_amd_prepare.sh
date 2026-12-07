@@ -80,12 +80,49 @@ if [[ "$stage" == setup ]]; then
 fi
 
 if [[ "$phase" == stack ]]; then
-    while IFS= read -r candidate; do
-        short_id=${candidate#sha256:}
-        docker run --rm "${common[@]}" --entrypoint python3 "$candidate" \
-            test/ci_system/minimax_amd_checkpoint.py inspect \
-            --output "/results/stack-${short_id:0:12}.json"
-    done < <(docker image ls --filter "reference=vllm/*" --format '{{.ID}}' | sort -u)
+    # Recover the completed evaluation whose artifact upload failed with DNS
+    # EAI_AGAIN. Read its retained reports without repeating the evaluation.
+    python3 - "$RUNNER_WORKSPACE/.minimax-results/47889894093" "$result_dir" <<'PY'
+import hashlib
+import json
+import shutil
+import sys
+from pathlib import Path
+
+source, output = map(Path, sys.argv[1:])
+expected_sha = "c89241782032a8bf1a0d47bcdd2a965f98c76749"
+admission = json.loads((source / "host-gpu-admission.json").read_text())
+summary = json.loads((source / "accuracy-summary.json").read_text())
+assert admission["source_sha"] == expected_sha and admission["passed"]
+assert summary["complete"] and summary["passed"]
+assert summary["metrics"]["exact_match,strict-match"]["correct"] == 1273
+assert all(metric["total"] == 1319 for metric in summary["metrics"].values())
+assert len(list((source / "gsm8k-full").rglob("samples_gsm8k_*.jsonl"))) == 1
+destination = output / "recovered-47889894093"
+shutil.copytree(source, destination)
+manifest = {}
+for path in sorted(source.rglob("*")):
+    if path.is_file():
+        relative = path.relative_to(source)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        assert hashlib.sha256((destination / relative).read_bytes()).hexdigest() == digest
+        manifest[str(relative)] = digest
+report = {"source_run": 47889894093, "source_sha": expected_sha,
+          "passed": True, "files": manifest, "summary": summary}
+(output / "restored-report.json").write_text(json.dumps(report, indent=2) + "\n")
+print(json.dumps({"recovered_run": 47889894093, "files": len(manifest)}))
+PY
+    # Audit importable modules in the exact selected image, without GPU access.
+    docker run --rm "${common[@]}" --entrypoint python3 "$image_id" -c '
+import importlib.util
+import json
+from pathlib import Path
+root = Path(importlib.util.find_spec("aiter").origin).parent
+modules = ("ops/moe_nvfp4.py", "ops/moe_sorting_opus.py", "jit/core.py")
+report = {"aiter_root": str(root), "modules": {name: (root / name).is_file() for name in modules}}
+Path("/results/native-stack-audit.json").write_text(json.dumps(report, indent=2) + "\n")
+print(json.dumps(report))
+'
     exit 0
 fi
 
