@@ -35,3 +35,20 @@ a 512K context limit, while these initial checks retain the existing bounded
 655,360-token device cache. This is a prerequisite check for longer replay;
 it does not establish support for every 1M request or agentic throughput.
 Both forward-path runtime guards remain enabled.
+
+
+### Native MXFP8 decode tile exploration
+
+`gemm_check` validates candidate launch settings against a dequantized FP32
+reference, including three graph replays with changed activations and split-K
+counter reset checks. `gemm_tune` adds five timing rounds over graph-replayed
+rotating weights with at least 512 MiB of distinct weight addresses. These
+experiments call the existing kernel directly and do not change serving dispatch.
+
+The four shapes come from the checkpoint's fused QKV/index projection, attention
+output, shared gate/up, and shared down projections, with TP4 or TP8 partitioning.
+The measured row counts are 32 and 256, covering full four-token verification
+batches at C8 and C64. Other scheduler batch sizes and the dense draft FFN are
+outside this initial sweep. Preserve `gemm-results.json` and its individual timing
+samples; an isolated kernel improvement still needs serving and accuracy checks.
+Use `gemm_check` on MI350X, then `gemm_tune` on MI355X for performance decisions.

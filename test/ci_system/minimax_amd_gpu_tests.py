@@ -179,6 +179,8 @@ def main() -> None:
             "paths",
             "profile",
             "long_context",
+            "gemm_check",
+            "gemm_tune",
         ),
         required=True,
     )
@@ -220,6 +222,38 @@ def main() -> None:
             else 1
         ),
     )
+    if args.phase in ("gemm_check", "gemm_tune"):
+        mode = "check" if args.phase == "gemm_check" else "tune"
+        environment = dict(os.environ)
+        environment.update(
+            ROCR_VISIBLE_DEVICES=str(eligible[0]),
+            HIP_VISIBLE_DEVICES="0",
+            CUDA_VISIBLE_DEVICES="0",
+        )
+        with (args.output / "gemm-probe.log").open("w") as log:
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "test.ci_system.minimax_amd_gemm_probe",
+                    "--tp",
+                    os.environ["MINIMAX_TP"],
+                    "--mode",
+                    mode,
+                    "--rotation-mib",
+                    "512",
+                    "--rounds",
+                    "5",
+                    "--output",
+                    str(args.output / "gemm-results.json"),
+                ],
+                env=environment,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                check=True,
+                timeout=1800,
+            )
+        return
     if args.phase in (
         "smoke",
         "accuracy",
