@@ -183,6 +183,8 @@ def main() -> None:
             "agentic",
             "gemm_check",
             "gemm_tune",
+            "index_check",
+            "index_tune",
         ),
         required=True,
     )
@@ -235,6 +237,32 @@ def main() -> None:
             else 1
         ),
     )
+    if args.phase in ("index_check", "index_tune"):
+        mode = "check" if args.phase == "index_check" else "tune"
+        environment = dict(
+            os.environ,
+            ROCR_VISIBLE_DEVICES=str(eligible[0]),
+            HIP_VISIBLE_DEVICES="0",
+            CUDA_VISIBLE_DEVICES="0",
+        )
+        with (args.output / "index-probe.log").open("w") as log:
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "test.ci_system.minimax_amd_index_probe",
+                    "--mode",
+                    mode,
+                    "--output",
+                    str(args.output / "index-results.json"),
+                ],
+                env=environment,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                check=True,
+                timeout=1800,
+            )
+        return
     if args.phase in ("gemm_check", "gemm_tune"):
         mode = "check" if args.phase == "gemm_check" else "tune"
         environment = dict(os.environ)

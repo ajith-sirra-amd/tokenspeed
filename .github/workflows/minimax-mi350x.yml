@@ -1,5 +1,5 @@
 name: MiniMax AMD validation
-run-name: MiniMax AMD ${{ (inputs.phase == 'gemm_check' || inputs.phase == 'gemm_tune') && 'kernel' || inputs.decoding || 'target' }} | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | ${{ (inputs.phase == 'gemm_check' || inputs.phase == 'gemm_tune') && format('TP{0} MXFP8 {1}', inputs.tp, inputs.phase == 'gemm_check' && 'tile checks' || 'tile sweep') || inputs.phase == 'benchmark' && format('TP{0} 8K-1K C{1} {2} PF{3}', inputs.tp, inputs.benchmark_concurrencies, inputs.execution_mode, inputs.prefill_chunk_size || '512') || format('TP{0} {1} {2} PF{3}', inputs.tp, fromJSON('{"inventory":"GPU check","download":"Checkpoint download","prepare":"Setup","kernels":"Kernel tests","conversion":"Weight conversion","stack":"Stack check","experts":"Expert tests","runtime":"Runtime build","smoke":"Chat check","accuracy":"GSM8K full 1319","paths":"Path checks","profile":"Proton profile","long_context":"Long-context checks","agentic_paths":"1M host cache","agentic":"AgentX C64 60m","gemm_check":"MXFP8 tile checks","gemm_tune":"MXFP8 tile sweep","profiler_probe":"Profiler probe"}')[inputs.phase || 'inventory'], inputs.execution_mode, inputs.prefill_chunk_size || '512') }}
+run-name: MiniMax AMD ${{ (inputs.phase == 'gemm_check' || inputs.phase == 'gemm_tune' || inputs.phase == 'index_check' || inputs.phase == 'index_tune') && 'kernel' || inputs.decoding || 'target' }} | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | ${{ (inputs.phase == 'gemm_check' || inputs.phase == 'gemm_tune') && format('TP{0} MXFP8 {1}', inputs.tp, inputs.phase == 'gemm_check' && 'tile checks' || 'tile sweep') || inputs.phase == 'benchmark' && format('TP{0} 8K-1K C{1} {2} PF{3}', inputs.tp, inputs.benchmark_concurrencies, inputs.execution_mode, inputs.prefill_chunk_size || '512') || format('TP{0} {1} {2} PF{3}', inputs.tp, fromJSON('{"inventory":"GPU check","download":"Checkpoint download","prepare":"Setup","kernels":"Kernel tests","conversion":"Weight conversion","stack":"Stack check","experts":"Expert tests","runtime":"Runtime build","smoke":"Chat check","accuracy":"GSM8K full 1319","paths":"Path checks","profile":"Proton profile","long_context":"Long-context checks","agentic_paths":"1M host cache","agentic":"AgentX C64 60m","gemm_check":"MXFP8 tile checks","gemm_tune":"MXFP8 tile sweep","index_check":"MSA chunk checks","index_tune":"MSA chunk sweep","profiler_probe":"Profiler probe"}')[inputs.phase || 'inventory'], inputs.execution_mode, inputs.prefill_chunk_size || '512') }}
 
 on:
   workflow_dispatch:
@@ -25,7 +25,7 @@ on:
         required: true
         default: prepare
         type: choice
-        options: [inventory, download, prepare, kernels, conversion, stack, experts, runtime, smoke, accuracy, benchmark, paths, profile, long_context, agentic_paths, agentic, gemm_check, gemm_tune, profiler_probe]
+        options: [inventory, download, prepare, kernels, conversion, stack, experts, runtime, smoke, accuracy, benchmark, paths, profile, long_context, agentic_paths, agentic, gemm_check, gemm_tune, index_check, index_tune, profiler_probe]
       image:
         description: Image reference for validation (pulled if absent; use a digest to pin)
         required: true
@@ -155,7 +155,7 @@ jobs:
               'kernel-results.json', 'chat-results.json', 'benchmark-plan.json',
               'benchmark-summary.json', 'kernel-summary.json', 'server-command.json',
               'profile-command.json', 'profile-start.json', 'path-results.json',
-              'accuracy-summary.json', 'accuracy-plan.json', 'dspark-results.json', 'long-context-results.json', 'agentic-path-results.json', 'agentic-summary.json', 'agentic-dataset.json', 'agentic-command.json', 'gemm-results.json')]
+              'accuracy-summary.json', 'accuracy-plan.json', 'dspark-results.json', 'long-context-results.json', 'agentic-path-results.json', 'agentic-summary.json', 'agentic-dataset.json', 'agentic-command.json', 'gemm-results.json', 'index-results.json')]
           for path in paths:
               if path.is_file():
                   print('MINIMAX_REPORT ' + json.dumps({'name': path.name, 'data': json.loads(path.read_text())}))

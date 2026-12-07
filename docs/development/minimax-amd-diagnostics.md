@@ -95,3 +95,19 @@ gate. The raw AgentX export remains authoritative for replay coverage, branch
 statistics and warmup. Inspect the actual workload, cache traffic, weight/KV
 precision and speculative acceptance before comparing throughput between
 servers; matching a client command alone does not make these settings equal.
+
+### Decode index-score partition experiment
+
+`index_check` compares the existing fixed-capacity partition with an experimental
+partition based on each request's device-resident visible block count. Both use
+64 chunks, the same block score arithmetic, forced initial/local blocks and
+output addresses. The serving launcher still selects the existing partition;
+the experiment does not change NVIDIA or AMD serving behavior.
+
+The probe checks exact score equality after changing query values and shrinking
+and growing sequence lengths in captured graphs, including empty padded requests
+and ragged tails. Cases cover one and four index heads, one and four query tokens,
+and a 1M-token capacity with 8K, 128K, 512K and 1M inputs at batch sizes 1, 8 and
+64. `index_tune` alternates timing order over six rounds, with at least 512 MiB of
+distinct index-key cache addresses per graph. Keep the full samples; a kernel-only
+speedup is not an end-to-end or agentic throughput result.

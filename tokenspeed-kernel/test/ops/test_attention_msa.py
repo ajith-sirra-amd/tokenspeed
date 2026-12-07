@@ -803,6 +803,7 @@ def test_cutedsl_decode_score_matches_triton(
         decode_query_len=decode_query_len,
         max_blocks=max_blocks,
         num_chunks=num_chunks,
+        partition_by_visible_blocks=False,
         stride_q_n=index_q.stride(0),
         stride_q_h=index_q.stride(1),
         stride_q_d=index_q.stride(2),

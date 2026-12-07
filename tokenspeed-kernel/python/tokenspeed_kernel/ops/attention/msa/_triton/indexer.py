@@ -189,6 +189,7 @@ def _decode_block_score_kernel(
     decode_query_len,
     max_blocks,
     num_chunks: tl.constexpr,
+    partition_by_visible_blocks: tl.constexpr,
     stride_q_n,
     stride_q_h,
     stride_q_d,
@@ -218,7 +219,10 @@ def _decode_block_score_kernel(
     visible_blocks_per_query = (visible_lens + BLOCK_K - 1) // BLOCK_K
     visible_blocks = tl.max(tl.where(query_mask, visible_blocks_per_query, 0), axis=0)
 
-    blocks_per_chunk = (max_blocks + num_chunks - 1) // num_chunks
+    # Keep launch geometry fixed for graph replay; choose how the visible
+    # blocks are divided using device-resident sequence lengths.
+    partition_blocks = visible_blocks if partition_by_visible_blocks else max_blocks
+    blocks_per_chunk = (partition_blocks + num_chunks - 1) // num_chunks
     chunk_start = chunk * blocks_per_chunk
     chunk_end = tl.minimum(chunk_start + blocks_per_chunk, visible_blocks)
     if chunk_start >= chunk_end:
@@ -477,6 +481,7 @@ def minimax_indexer(
                 decode_query_len=decode_query_len,
                 max_blocks=max_blocks,
                 num_chunks=num_chunks,
+                partition_by_visible_blocks=False,
                 stride_q_n=index_q.stride(0),
                 stride_q_h=index_q.stride(1),
                 stride_q_d=index_q.stride(2),
