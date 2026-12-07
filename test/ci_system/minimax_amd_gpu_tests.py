@@ -245,7 +245,7 @@ def main() -> None:
         )
         if mode == "check":
             with (args.output / "gemm-regression.log").open("w") as log:
-                subprocess.run(
+                result = subprocess.run(
                     [
                         sys.executable,
                         "-m",
@@ -260,9 +260,13 @@ def main() -> None:
                     env=environment,
                     stdout=log,
                     stderr=subprocess.STDOUT,
-                    check=True,
+                    check=False,
                     timeout=1200,
                 )
+            # Preserve actionable test output even when the artifact service
+            # is unreachable; the outer stage log is always copied to Actions.
+            print((args.output / "gemm-regression.log").read_text(), flush=True)
+            result.check_returncode()
         with (args.output / "gemm-probe.log").open("w") as log:
             subprocess.run(
                 [
