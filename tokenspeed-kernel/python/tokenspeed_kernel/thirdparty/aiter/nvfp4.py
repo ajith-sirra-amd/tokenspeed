@@ -45,8 +45,10 @@ def apply_native_nvfp4_experts(
     ``x`` is BF16 [tokens, hidden]. ``route_weights`` and ``route_ids`` are
     matching FP32/int32 [tokens, topk] tensors. Nonnegative IDs must reference
     the supplied expert bank. Negative IDs are TokenSpeed padding sentinels;
-    their weights, including NaN padding values, are ignored. Return BF16
-    [tokens, hidden] with the supplied route weights, without renormalization.
+    their weights, including NaN padding values, are ignored. Input rows with
+    no valid routes are ignored as well, even if their activations are NaN.
+    Return BF16 [tokens, hidden] with the supplied route weights, without
+    renormalization.
     """
     from aiter.ops.moe_nvfp4 import moe_nvfp4
 
@@ -68,4 +70,7 @@ def apply_native_nvfp4_experts(
     valid = route_ids >= 0
     valid_ids = torch.where(valid, route_ids, 0)
     valid_weights = torch.where(valid, route_weights, 0)
-    return moe_nvfp4(weights, x, valid_ids, valid_weights)
+    # Fully masked graph rows may contain undefined activations. Expert zero
+    # still computes for those rows, so zero weight alone cannot suppress NaN.
+    valid_inputs = torch.where(valid.any(dim=-1, keepdim=True), x, 0)
+    return moe_nvfp4(weights, valid_inputs, valid_ids, valid_weights)

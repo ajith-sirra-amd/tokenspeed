@@ -201,10 +201,11 @@ def _lifecycle(*, masked_routes):
         weights = NvFp4MoeWeights(*_raw_weights(384))
         cases = [_inputs(tokens, 0.1) for tokens in (1, 17, 256, 2048)]
         if masked_routes:
-            for _, ids, routes in cases:
+            for x, ids, routes in cases:
                 ids[:, 2:] = -1
                 ids[0] = -1
                 routes[ids < 0] = torch.nan
+                x[0] = torch.nan
 
     def apply(x, ids, routes):
         if masked_routes:
@@ -300,6 +301,7 @@ def test_native_padded_routes_and_graph(shape):
             next_ids[replay::3, 1:] = -1
             next_ids[0] = -1
         next_routes[next_ids < 0] = torch.nan
+        next_x[(next_ids < 0).all(-1)] = torch.nan
         x.copy_(next_x)
         ids.copy_(next_ids)
         routes.copy_(next_routes)
@@ -319,6 +321,7 @@ def test_native_padded_routes_and_graph(shape):
                 "graph_replays": 3,
                 "all_masked_replays": 1,
                 "masked_weight_nan": True,
+                "masked_input_nan": True,
             }
         ),
         flush=True,

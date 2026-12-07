@@ -190,13 +190,16 @@ kernel authors when reporting them.
 The native AITER small-batch sorter assumes nonnegative expert IDs. The
 isolated adapter under `thirdparty/aiter/nvfp4.py` maps negative padded routes
 to expert zero with zero weight, using selection so undefined NaN padding
-weights cannot leak into valid output. Valid route weights are preserved
-without renormalization. It requires BF16 inputs and FP32/int32 route matrices.
+weights cannot leak into valid output. It also clears activations for fully
+masked rows before expert evaluation: zero weight cannot suppress NaN computed
+from an undefined graph filler row. Live input rows and valid route weights are
+preserved without renormalization. It requires BF16 inputs and FP32/int32 route matrices.
 No serving provider is registered or selected by this experiment.
 
 The expert phase retains all eleven upstream arithmetic/lifecycle checks and
 adds six adapter cases: TP4/TP8 decode and prefill with changing graph masks,
-fully masked rows and batches, empty input, and repeated memory release/resume.
+fully masked rows and batches with NaN activations and weights, empty input,
+and repeated memory release/resume.
 The numerical reference ignores masked IDs independently. Release/resume grows
 through 1, 17, 256 and 2,048 rows and requires zero ordinary allocator bytes,
 restored persistent addresses/data and identical resumed output. The adapter
