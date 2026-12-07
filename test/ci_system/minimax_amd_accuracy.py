@@ -26,8 +26,12 @@ import json
 import math
 import os
 import site
+import socket
 import subprocess
 import sys
+import tempfile
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -38,6 +42,53 @@ TEST_SIZE = 1319
 THRESHOLD = 0.90
 EVAL_ROOT = Path("/runner-env/gsm8k-lm-eval")
 ASSETS = Path("/results/gsm8k-assets")
+
+
+def task_asset(url: str, digest: str, cache: Path) -> bytes:
+    """Reuse verified task bytes; retry only temporary download failures."""
+    if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+        raise ValueError("Task asset requires a lowercase SHA256 digest")
+    cached = cache / digest
+    if cached.exists():
+        content = cached.read_bytes()
+        if hashlib.sha256(content).hexdigest() != digest:
+            raise ValueError(f"Unexpected cached content for {url}")
+        return content
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                content = response.read()
+            break
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            if isinstance(error, urllib.error.HTTPError):
+                temporary = error.code in (429, 500, 502, 503, 504)
+            else:
+                reason = (
+                    error.reason if isinstance(error, urllib.error.URLError) else error
+                )
+                temporary = isinstance(reason, (TimeoutError, ConnectionError)) or (
+                    isinstance(reason, socket.gaierror)
+                    and reason.errno == socket.EAI_AGAIN
+                )
+            if not temporary or attempt == 2:
+                raise
+            print(
+                f"Task asset temporary failure, attempt {attempt + 1}/3: {error}",
+                flush=True,
+            )
+            time.sleep(2)
+    if hashlib.sha256(content).hexdigest() != digest:
+        raise ValueError(f"Unexpected content for {url}")
+    cache.mkdir(parents=True, exist_ok=True)
+    # Cache the original bytes, before the per-run YAML dataset revision edit.
+    with tempfile.NamedTemporaryFile(dir=cache, delete=False) as temporary_file:
+        temporary_file.write(content)
+        temporary_path = Path(temporary_file.name)
+    try:
+        temporary_path.replace(cached)
+    finally:
+        temporary_path.unlink(missing_ok=True)
+    return content
 
 
 def prepare(output: Path) -> None:
@@ -83,10 +134,7 @@ def prepare(output: Path) -> None:
             "dc1396da3f3d381f76fb2a0e7a4312f4275abdb00ed872c60f87ba111791cf96",
         ),
     ):
-        with urllib.request.urlopen(f"{base}/{remote}", timeout=60) as response:
-            content = response.read()
-        if hashlib.sha256(content).hexdigest() != digest:
-            raise ValueError(f"Unexpected content for {remote}")
+        content = task_asset(f"{base}/{remote}", digest, EVAL_ROOT / "task-assets")
         (ASSETS / local).write_bytes(content)
     # Keep the upstream prompt and filters; pin its otherwise floating dataset.
     with (ASSETS / "gsm8k.yaml").open("a") as task:
