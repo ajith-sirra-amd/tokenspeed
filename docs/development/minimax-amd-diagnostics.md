@@ -137,6 +137,12 @@ not establish identical device shapes. CPU instrumentation adds overhead, so
 any timing comparison requires both branches to use the same instrumentation;
 the older Proton-only measurements remain a separate series.
 
+The paired `minimax-amd-index-metadata` branch uses the same harness and
+balances the gfx950 decode index scorer's fixed grid over visible blocks.
+Its production kernel and tests match `minimax-amd-index-ready`; main KV is
+FP8 and index keys remain BF16. Only the scorer work assignment differs from
+the original-path metadata branch. Both branches require fresh captures.
+
 After million-token retrieval and Host L2 checks pass, `agentic` runs the stock
 `agentx-harness==1.0.14` executable at C64 with a 3,600-second measurement window.
 The public dataset alias is `semianalysis_cc_traces_weka_062126`. Preparation

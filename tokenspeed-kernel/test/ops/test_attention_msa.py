@@ -254,8 +254,10 @@ def test_msa_prefill_and_decode_after_2048() -> None:
     [torch.bfloat16, torch.float8_e4m3fn],
     ids=["bf16", "fp8_e4m3"],
 )
+@pytest.mark.parametrize("capacity_blocks", [0, 8192], ids=["compact", "1m-capacity"])
 def test_msa_decode_qlen4_verify_matches_per_token_decode(
     kv_cache_dtype: torch.dtype,
+    capacity_blocks: int,
 ) -> None:
     """Multi-query verify decode (q_len=4) must equal per-token decode.
 
@@ -275,7 +277,9 @@ def test_msa_decode_qlen4_verify_matches_per_token_decode(
         prefix_lens = [2305, 2497]
         total_lens = [prefix + num_verify for prefix in prefix_lens]
         num_blocks = [math.ceil(total / _BLOCK_SIZE) for total in total_lens]
-        max_blocks = max(num_blocks)
+        # A large page-table capacity must not change causal block selection
+        # for short requests, including multi-token speculative verification.
+        max_blocks = max(max(num_blocks), capacity_blocks)
         num_pages = 1 + sum(num_blocks)  # Physical page zero is the dummy page.
 
         block_table = torch.zeros((2, max_blocks), dtype=torch.int32, device="cuda")
@@ -803,6 +807,7 @@ def test_cutedsl_decode_score_matches_triton(
         decode_query_len=decode_query_len,
         max_blocks=max_blocks,
         num_chunks=num_chunks,
+        partition_by_visible_blocks=False,
         stride_q_n=index_q.stride(0),
         stride_q_h=index_q.stride(1),
         stride_q_d=index_q.stride(2),
