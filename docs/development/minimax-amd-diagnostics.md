@@ -70,3 +70,28 @@ resolved allocation and any cap in the server log. All four requests check the
 reported prompt length for truncation. JIT and data-plane sync guards remain
 enabled. This is a prerequisite for full-context replay, not an agentic
 throughput measurement or a comprehensive retrieval evaluation.
+
+### Stock AgentX replay
+
+After million-token retrieval and Host L2 checks pass, `agentic` runs the stock
+`agentx-harness==1.0.14` executable at C64 with a 3,600-second measurement window.
+The public dataset alias is `semianalysis_cc_traces_weka_062126`. Preparation
+checks revision `23f152f6f0f9399a85901b89a6458def0ef16729`, verifies the full trace
+file's SHA256, and loads all 393 traces. Revision checks before and after replay
+reject a changed public corpus. The client has a separate virtual environment
+and writable HF cache; it never writes into the model mount.
+
+The command retains AgentX's scenario defaults: streaming chat, server token
+counts, trace delays, subagent fan-out, first-turn prefix cache busting, and ten
+warmup requests per lane. It does not shorten, truncate, or substitute the
+corpus. Warmup and drain add time beyond the one-hour measurement window.
+The served model name and local tokenizer path differ from a remote service;
+tokenizer file hashes and the resolved client and server commands are saved.
+
+`agentic-summary.json` preserves length and latency statistics, actual measured
+duration, completed and failed requests, and total/per-GPU output throughput.
+An early exit, cancellation or any failed request cannot pass the comparison
+gate. The raw AgentX export remains authoritative for replay coverage, branch
+statistics and warmup. Inspect the actual workload, cache traffic, weight/KV
+precision and speculative acceptance before comparing throughput between
+servers; matching a client command alone does not make these settings equal.

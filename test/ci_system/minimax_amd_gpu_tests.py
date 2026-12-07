@@ -180,6 +180,7 @@ def main() -> None:
             "profile",
             "long_context",
             "agentic_paths",
+            "agentic",
             "gemm_check",
             "gemm_tune",
         ),
@@ -197,6 +198,7 @@ def main() -> None:
         "profile",
         "long_context",
         "agentic_paths",
+        "agentic",
     ):
         spec = importlib.util.find_spec("aiter")
         if spec is None or spec.origin is None:
@@ -228,6 +230,7 @@ def main() -> None:
                 "profile",
                 "long_context",
                 "agentic_paths",
+                "agentic",
             )
             else 1
         ),
@@ -272,6 +275,7 @@ def main() -> None:
         "profile",
         "long_context",
         "agentic_paths",
+        "agentic",
     ):
         from test.ci_system.minimax_amd_smoke import attention_backend
 
@@ -290,6 +294,7 @@ def main() -> None:
         "profile",
         "long_context",
         "agentic_paths",
+        "agentic",
     ):
         expert_test = "amd/gfx950/ops/moe/test_aiter_minimax_mxfp8.py"
         suites = [
@@ -317,6 +322,7 @@ def main() -> None:
         "profile",
         "long_context",
         "agentic_paths",
+        "agentic",
     ):
         model_suites = [
             (
@@ -356,6 +362,7 @@ def main() -> None:
         "profile",
         "long_context",
         "agentic_paths",
+        "agentic",
     ):
         with (args.output / "smoke.log").open("w") as log:
             subprocess.run(
@@ -384,13 +391,18 @@ def main() -> None:
                 stderr=subprocess.STDOUT,
                 check=True,
                 timeout=(
-                    6600
-                    if args.phase in ("accuracy", "benchmark", "agentic_paths")
+                    10200
+                    if args.phase == "agentic"
                     else (
-                        3300
+                        6600
                         if args.phase
-                        in ("paths", "profile", "long_context", "agentic_paths")
-                        else 1500
+                        in ("accuracy", "benchmark", "agentic_paths", "agentic")
+                        else (
+                            3300
+                            if args.phase
+                            in ("paths", "profile", "long_context", "agentic_paths")
+                            else 1500
+                        )
                     )
                 ),
             )

@@ -181,7 +181,7 @@ def run_smoke(
         snapshot, expected_revision=None if mounted_model else REVISION
     )
     (output / "smoke-checkpoint.json").write_text(json.dumps(checkpoint, indent=2))
-    agentic_validation = validation == "agentic_paths"
+    agentic_validation = validation in ("agentic_paths", "agentic")
     max_sequences = 128 if agentic_validation else 64
     context_limit = {
         "smoke": 4096,
@@ -191,6 +191,7 @@ def run_smoke(
         "profile": 10240,
         "long_context": 524288,
         "agentic_paths": 1048576,
+        "agentic": 1048576,
     }[validation]
     command = [
         "ts",
@@ -241,6 +242,7 @@ def run_smoke(
         "profile",
         "long_context",
         "agentic_paths",
+        "agentic",
     ):
         command.extend(
             [
@@ -427,6 +429,10 @@ def run_smoke(
                 )
 
                 validate_agentic_paths(base, output, snapshot, tp=tp)
+            if validation == "agentic":
+                from test.ci_system.minimax_amd_agentx import run_agentic
+
+                run_agentic(base, output, snapshot, tp=tp)
             if validation == "profile":
                 from test.ci_system.minimax_amd_profile import profile_server
 
@@ -497,6 +503,7 @@ def main() -> None:
             "profile",
             "long_context",
             "agentic_paths",
+            "agentic",
         ),
         required=True,
     )
