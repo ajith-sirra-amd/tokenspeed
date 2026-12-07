@@ -24,7 +24,6 @@ from tokenspeed_kernel.registry import Priority, register_kernel
 from tokenspeed_kernel.signature import (
     dense_tensor_format,
     format_signature,
-    format_signatures,
 )
 
 _is_nvidia = current_platform().is_nvidia
@@ -642,22 +641,19 @@ _MINIMAX_MSA_TRAITS = {
     "page_size": frozenset({128}),
     "topk": frozenset({16}),
 }
-_MINIMAX_MSA_SIGNATURES = format_signatures(
-    ("q", "index_q", "index_k", "k_cache", "v_cache", "index_k_cache"),
-    "dense",
-    {torch.bfloat16},
-) | frozenset(
-    {
-        # FP8-E4M3 main K/V cache; queries and the index side cache stay BF16.
-        format_signature(
-            q=dense_tensor_format(torch.bfloat16),
-            index_q=dense_tensor_format(torch.bfloat16),
-            index_k=dense_tensor_format(torch.bfloat16),
-            k_cache=dense_tensor_format(torch.float8_e4m3fn),
-            v_cache=dense_tensor_format(torch.float8_e4m3fn),
-            index_k_cache=dense_tensor_format(torch.bfloat16),
-        )
-    }
+_MINIMAX_MSA_SIGNATURES = frozenset(
+    # Main K/V and index storage have independent precision. Queries and
+    # newly projected index keys remain BF16; the indexer encodes cache writes.
+    format_signature(
+        q=dense_tensor_format(torch.bfloat16),
+        index_q=dense_tensor_format(torch.bfloat16),
+        index_k=dense_tensor_format(torch.bfloat16),
+        k_cache=dense_tensor_format(kv_dtype),
+        v_cache=dense_tensor_format(kv_dtype),
+        index_k_cache=dense_tensor_format(index_dtype),
+    )
+    for kv_dtype in (torch.bfloat16, torch.float8_e4m3fn)
+    for index_dtype in (torch.bfloat16, torch.float8_e4m3fn)
 )
 
 

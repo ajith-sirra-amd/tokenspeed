@@ -323,6 +323,10 @@ def main() -> None:
             ),
             SUITES[6],
             INDEX_STORAGE_SUITE,
+            (
+                "msa-index-dispatch",
+                ["ops/test_attention_msa.py", "-k", "fp8_kv_descale"],
+            ),
             ("expert-conversion", ["ops/test_nvfp4_to_mxfp8.py"]),
         ]
     if args.phase in (

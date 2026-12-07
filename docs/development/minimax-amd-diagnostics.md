@@ -12,6 +12,13 @@ half the BF16 payload. Model accuracy, long-context retrieval and Host-cache
 reuse require separate qualification. Do not infer a throughput gain or a
 full-model FP8-index accuracy pass from the arithmetic probe.
 
+The portable MSA registry declares independent BF16/FP8 main-KV and index
+storage combinations. Public extend, decode and four-token verification tests
+exercise selection, non-unit main-KV descales, cache-write rounding and graph
+replays with changed queries and keys. Direct indexer arithmetic tests alone
+do not validate this dispatch boundary. Queries and projected index keys stay
+BF16, and both main-KV planes use the same storage dtype.
+
 The cache-plan fixtures initialize the real single-worker mapping before
 building attention configuration, as serving does. The non-MSA rejection
 fixture has a matching context limit so it reaches dtype validation. GPU
