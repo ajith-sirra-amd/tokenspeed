@@ -88,6 +88,14 @@ corpus. Warmup and drain add time beyond the one-hour measurement window.
 The served model name and local tokenizer path differ from a remote service;
 tokenizer file hashes and the resolved client and server commands are saved.
 
+The client needs both HF data caches and its own memory-mapped dataset cache.
+`AIPERF_DATASET_MMAP_CACHE_DIR` and `AIPERF_DATASET_MMAP_BASE_PATH` point into
+the writable client directory. The stock client's default uses the user's home
+and does not follow `XDG_CACHE_HOME`. Preparation checks actual directory writes
+and the stock cache lock before allocating the model GPUs; it saves
+`agentic-cache-preflight.json`. A missing final report preserves the client exit
+code and log tail instead of hiding the initialization failure.
+
 `agentic-summary.json` preserves length and latency statistics, actual measured
 duration, completed and failed requests, and total/per-GPU output throughput.
 An early exit, cancellation or any failed request cannot pass the comparison
