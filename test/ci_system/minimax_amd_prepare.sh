@@ -149,6 +149,12 @@ fi
 groups=()
 devices=()
 if [[ "$stage" == tests ]]; then
+    # All experiments using this harness share the host lock. Process telemetry
+    # also excludes workloads launched outside this harness.
+    exec {minimax_gpu_lock}>/tmp/tokenspeed-minimax-gpu.lock
+    flock -n "$minimax_gpu_lock"
+    python3 test/ci_system/minimax_amd_host_admission.py \
+        --output "$result_dir/host-gpu-admission.json" --wait-seconds 900
     for device in /dev/kfd /dev/dri/renderD*; do
         groups+=(--group-add "$(stat -c %g "$device")")
     done
@@ -194,7 +200,7 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
         saver_binary=$(python -c "from torch_memory_saver.utils import get_binary_path_from_package; print(get_binary_path_from_package(\"torch_memory_saver_hook_mode_preload\"))")
         ldd "$saver_binary" > /results/memory-saver-libraries.txt
         python -m pip freeze > /results/kernel-packages.txt
-        python -m pytest -q test/ci_system/test_minimax_amd_gpu_admission.py
+        python -m pytest -q test/ci_system/test_minimax_amd_gpu_admission.py test/ci_system/test_minimax_amd_host_admission.py
         if [[ "$BRINGUP_PHASE" == runtime || "$BRINGUP_PHASE" == smoke || "$BRINGUP_PHASE" == accuracy || "$BRINGUP_PHASE" == benchmark || "$BRINGUP_PHASE" == paths || "$BRINGUP_PHASE" == profile || "$BRINGUP_PHASE" == long_context || "$BRINGUP_PHASE" == agentic_paths || "$BRINGUP_PHASE" == agentic ]]; then
             timeout 3000 bash test/ci_system/minimax_amd_install_runtime.sh
         fi

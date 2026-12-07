@@ -22,6 +22,17 @@ mode, and client workload fixed when comparing changes. Save the resolved
 server command and raw metrics with each result. The workflow checks GPU
 availability before loading the model and removes only its own container.
 
+GPU admission first takes a host lock shared by this harness, then records
+host process, utilization and VRAM telemetry without creating a GPU context.
+Every device must report no running processes and zero activity. Unknown
+telemetry or more than 8 GiB of unexplained resident memory prevents admission.
+The container requires this report to match its source commit and be at most
+120 seconds old. Its memory check allows the observed idle reservation plus
+2 GiB for context initialization. This avoids mistaking retained driver memory
+for an active model while still rejecting substantial allocation growth.
+The lock coordinates this harness only; it does not lock other applications.
+Preserve `host-gpu-admission.json` alongside the container GPU inventory.
+
 The small profiler probe compares eager launches with HIP graph replay in
 fresh processes, with and without main-thread collector initialization.
 It checks graph outputs numerically before capture. Device events from the

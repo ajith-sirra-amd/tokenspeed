@@ -56,7 +56,7 @@ def test_waits_until_an_occupied_device_is_released(monkeypatch, tmp_path):
         lambda time, device: (1 if time >= 120 and device == 1 else 20) * 1024**3,
     )
     assert runner.wait_for_devices(
-        tmp_path, timeout_seconds=240, required_devices=1
+        tmp_path, timeout_seconds=240, required_devices=1, resident_bytes=0
     ) == [1]
     assert elapsed[0] == 120
 
@@ -64,11 +64,30 @@ def test_waits_until_an_occupied_device_is_released(monkeypatch, tmp_path):
 def test_does_not_admit_busy_devices_at_deadline(monkeypatch, tmp_path):
     elapsed = hardware(monkeypatch, lambda time, device: 20 * 1024**3)
     with pytest.raises(RuntimeError, match="idle gfx950"):
-        runner.wait_for_devices(tmp_path, timeout_seconds=60, required_devices=1)
+        runner.wait_for_devices(
+            tmp_path, timeout_seconds=60, required_devices=1, resident_bytes=0
+        )
     assert elapsed[0] == 60
 
 
 def test_full_model_requires_every_requested_device(monkeypatch, tmp_path):
     hardware(monkeypatch, lambda time, device: (1 if device == 0 else 20) * 1024**3)
     with pytest.raises(RuntimeError, match="Need 2 idle gfx950"):
-        runner.wait_for_devices(tmp_path, timeout_seconds=0, required_devices=2)
+        runner.wait_for_devices(
+            tmp_path, timeout_seconds=0, required_devices=2, resident_bytes=0
+        )
+
+
+def test_idle_host_reservation_does_not_look_like_a_model(monkeypatch, tmp_path):
+    hardware(monkeypatch, lambda time, device: 5 * 1024**3)
+    assert runner.wait_for_devices(
+        tmp_path, timeout_seconds=0, required_devices=2, resident_bytes=4 * 1024**3
+    ) == [0, 1]
+
+
+def test_rejects_growth_beyond_idle_host_reservation(monkeypatch, tmp_path):
+    hardware(monkeypatch, lambda time, device: 20 * 1024**3)
+    with pytest.raises(RuntimeError, match="Need 2 idle gfx950"):
+        runner.wait_for_devices(
+            tmp_path, timeout_seconds=0, required_devices=2, resident_bytes=4 * 1024**3
+        )
