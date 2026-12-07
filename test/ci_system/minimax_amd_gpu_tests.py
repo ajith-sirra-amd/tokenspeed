@@ -322,6 +322,25 @@ def main() -> None:
             SUITES[6],
             ("expert-conversion", ["ops/test_nvfp4_to_mxfp8.py"]),
         ]
+    if args.phase == "experts":
+        probe = "amd/gfx950/ops/moe/test_minimax_fp8_mxfp4_probe.py"
+        suites = [
+            (
+                f"fp4-{scale}-{shape}",
+                [
+                    f"{probe}::test_nonzero_experts_and_changed_graph[{scale}-{shape}]",
+                    "-s",
+                ],
+            )
+            for scale in ("unit", "scaled")
+            for shape in (
+                "small_decode",
+                "small_prefill",
+                "tp4_decode",
+                "tp8_decode",
+                "tp4_prefill",
+            )
+        ]
     if args.phase in (
         "runtime",
         "smoke",

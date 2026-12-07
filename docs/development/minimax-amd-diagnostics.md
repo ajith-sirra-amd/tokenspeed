@@ -64,6 +64,24 @@ outside this initial sweep. Preserve `gemm-results.json` and its individual timi
 samples; an isolated kernel improvement still needs serving and accuracy checks.
 Use `gemm_check` on MI350X, then `gemm_tune` on MI355X for performance decisions.
 
+### Native MXFP4 expert arithmetic probe
+
+On the `minimax-amd-native-fp4-probe` experiment branch, the existing `experts`
+phase composes gfx950 FP8-activation/MXFP4-weight GEMMs with
+the explicit Gluon precomputed-route builder. It preserves the supplied IDs
+and route weights, uses alpha 1.702 / limit 7 / beta 1, and compares nonzero
+outputs with independent Torch expert arithmetic. Cases cover small batches,
+TP4/TP8 MiniMax projection dimensions, and a 1,024-token TP4 prefill batch.
+Unit and non-unit activation scales are checked. Three graph replays change
+inputs, route IDs and weights; matching eager calls must not compile again.
+
+This test-only composition does not register a serving provider or change
+model execution. Weights start in MXFP4, so passing does not validate the
+checkpoint's NVFP4-to-MXFP4 conversion, scale calibration, runtime memory
+release/resume, full-model accuracy, or performance. Those remain separate
+requirements before a packed-weight execution path can be used in serving.
+Save all ten `fp4-*.xml` results and their logs; skipped cases cannot pass.
+
 
 ### Million-token and Host L2 validation
 
