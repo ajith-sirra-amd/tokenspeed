@@ -59,7 +59,11 @@ projection. Other buckets retain their existing settings. FP32 K128-scale
 dispatch has a separate table and does not inherit these new entries.
 `gemm_check` first runs the decode regression suite: bucket boundaries,
 changing-input graph replay, compilation reuse, both scale contracts, and
-repeated memory release/resume after scratch growth. Its JUnit report and
+repeated memory release/resume after scratch growth. That lifecycle test
+computes its independent reference on CPU snapshots so a GPU BLAS workspace
+cannot be mistaken for retained kernel state. It still requires zero ordinary
+allocator bytes after release and restored pointers, input data and results.
+Its JUnit report and
 log accompany the isolated candidate results. Fresh TP4/TP8 serving checks,
 full GSM8K and a serving benchmark are still required to establish a gain.
 

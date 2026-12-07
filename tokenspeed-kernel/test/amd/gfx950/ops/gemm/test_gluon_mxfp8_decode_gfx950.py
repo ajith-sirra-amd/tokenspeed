@@ -240,9 +240,11 @@ def _check_minimax_release_resume() -> None:
         with region():
             operands = _operands(m, 2560, 6144)
             out = torch.empty((m, 2560), device="cuda", dtype=torch.bfloat16)
-        expected = _reference(*operands).cpu()
         pointers = [tensor.data_ptr() for tensor in operands]
         snapshots = [tensor.cpu() for tensor in operands]
+        # Keep reference BLAS work off the GPU: its retained workspace would
+        # pollute the ordinary-allocator check for the kernel under test.
+        expected = _reference(*snapshots)
         _run(*operands, out=out)
         for _ in range(3):
             gc.collect()
