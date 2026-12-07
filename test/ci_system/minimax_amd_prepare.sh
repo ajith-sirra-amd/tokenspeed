@@ -208,6 +208,10 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
         export PYTHONPATH="$aiter_source:$PYTHONPATH"
         export AITER_META_DIR="$aiter_source" AITER_AOT_IMPORT=1
         export AITER_ENABLE_EXPERIMENTAL=1 AITER_MAX_JOBS=16 GPU_ARCHS=gfx950
+        # This sparse dependency checkout has no CK submodule. The pinned
+        # common header selects its bundled shim with ENABLE_CK, independently
+        # of the automatic AITER_CK_FREE define from the JIT builder.
+        export ENABLE_CK=0
         export AITER_CONFIG_MOE_NVFP4=/results/nvfp4-deterministic.csv
     fi
     if [[ "$BRINGUP_STAGE" == setup ]]; then

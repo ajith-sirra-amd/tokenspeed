@@ -153,6 +153,9 @@ gfx950 native-NVFP4 implementation from
 `22c18880b95c44a3bfdebdf4ab2dd9e7b15eb861` and uses a separate environment and
 compilation cache. Source imports use AITER's AOT import mode so this experiment
 can call the required HIP op without importing unrelated expert backends.
+The sparse checkout omits Composable Kernel; `ENABLE_CK=0` selects the bundled
+header shim. The pinned builder's automatic `AITER_CK_FREE` define alone does
+not select that shim and leaves compilation looking for `ck_tile/core.hpp`.
 The working serving dependency is not replaced. No serving provider is added.
 
 Preparation records the exact dependency revision and creates a probe-only
