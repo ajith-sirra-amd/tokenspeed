@@ -105,6 +105,16 @@ the mapped-host copy path does not enable NVIDIA-only device-ready flags.
 
 ### Stock AgentX replay
 
+The `minimax-amd-long-prefill-profile` experiment changes only the profile
+workload and its server context limit. It warms a 131,072-token shared prefix,
+then submits 64 requests with 1,024 new input tokens each and 64 output tokens.
+The existing Proton capture records 12 prefill and 12 decode forwards on every
+TP rank. Main KV remains FP8; index keys remain BF16. The 655,360-token device
+pool accommodates the shared prefix and suffixes without requiring Host IO.
+This isolates long-history attention/index computation from cold-prefix loading
+and Host transfers; it is not a replay throughput measurement. The ordinary
+8K/1K benchmark workload remains unchanged.
+
 After million-token retrieval and Host L2 checks pass, `agentic` runs the stock
 `agentx-harness==1.0.14` executable at C64 with a 3,600-second measurement window.
 The public dataset alias is `semianalysis_cc_traces_weka_062126`. Preparation
