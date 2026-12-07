@@ -18,6 +18,13 @@ batch evidence separate from GPU time. The accuracy harness also reuses
 checksum-verified original task assets and bounds temporary network retries;
 its dataset, prompt, scoring and generation settings are unchanged.
 
+The combined branch also retains the qualified AgentX harness's 30-second
+client/server observations and incremental raw-request checks. Warmup failures,
+context overflows and cancellations stop the run without producing an accepted
+throughput result. The stock client, dataset, concurrency, warmup behavior and
+measurement duration are unchanged. These checks make long replay progress
+visible; they do not make cold prefill faster.
+
 The manual MiniMax AMD validation workflow accepts `decoding=target` or
 `decoding=dspark`. DSpark uses the pinned checkpoint's `dspark/` directory,
 three draft tokens, and greedy target verification. The same serving harness
