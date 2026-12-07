@@ -215,7 +215,9 @@ jobs:
               c++ -std=c++17 -shared -fPIC -pthread /runtime-src/test/ci_system/minimax_amd_profiler_worker.cpp -o /tmp/minimax-profiler-worker.so
               for bootstrap in python host; do
                 for initialize_on_main in 0 1; do
-                  KINETO_LOG_LEVEL=0 python /probe.py --output /results --bootstrap "$bootstrap" --all-threads 1 --registration ts --profile-thread native --native-worker-library /tmp/minimax-profiler-worker.so --initialize-on-main "$initialize_on_main" --with-stack 0 --runtime-import tokenspeed.runtime.engine.rust_host --workload triton
+                  for execution in eager graph; do
+                    KINETO_LOG_LEVEL=0 python /probe.py --output /results --bootstrap "$bootstrap" --all-threads 1 --registration ts --profile-thread native --native-worker-library /tmp/minimax-profiler-worker.so --initialize-on-main "$initialize_on_main" --with-stack 0 --runtime-import tokenspeed.runtime.engine.rust_host --workload triton --execution "$execution"
+                  done
                 done
               done
             '

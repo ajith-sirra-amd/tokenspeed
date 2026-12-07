@@ -21,3 +21,9 @@ Keep the target checkpoint, container digest, TP size, precision, execution
 mode, and client workload fixed when comparing changes. Save the resolved
 server command and raw metrics with each result. The workflow checks GPU
 availability before loading the model and removes only its own container.
+
+The small profiler probe compares eager launches with HIP graph replay in
+fresh processes, with and without main-thread collector initialization.
+It checks graph outputs numerically before capture. Device events from the
+Torch event API can include GPU annotations; count only trace events with
+`cat=kernel` when reporting the number of GPU kernels.

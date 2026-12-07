@@ -44,6 +44,7 @@ def main():
     parser.add_argument("--native-worker-library", type=Path)
     parser.add_argument("--initialize-on-main", type=int, choices=(0, 1), required=True)
     parser.add_argument("--with-stack", type=int, choices=(0, 1), required=True)
+    parser.add_argument("--execution", choices=("eager", "graph"), required=True)
     parser.add_argument("--workload", choices=("torch", "triton"), required=True)
     parser.add_argument(
         "--runtime-import",
@@ -94,6 +95,7 @@ def main():
             )
         },
         "workload": args.workload,
+        "execution": args.execution,
     }
     a = torch.randn(512, 512, device="cuda")
     b = torch.randn_like(a)
@@ -105,11 +107,35 @@ def main():
     else:
         extra_work = lambda: None
 
+    graph = None
+    if args.execution == "graph":
+        # Warm up on a side stream, then profile only replay of a prebuilt graph,
+        # as the serving forward thread does after startup.
+        stream = torch.cuda.Stream()
+        stream.wait_stream(torch.cuda.current_stream())
+        with torch.cuda.stream(stream):
+            for _ in range(3):
+                torch.mm(a, b)
+                extra_work()
+        torch.cuda.current_stream().wait_stream(stream)
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph, stream=stream):
+            graph_mm = torch.mm(a, b)
+            graph_extra = extra_work()
+        graph.replay()
+        torch.cuda.synchronize()
+        torch.testing.assert_close(graph_mm, torch.mm(a, b))
+        if args.workload == "triton":
+            torch.testing.assert_close(graph_extra, a + b)
+
     def forward():
         with torch.profiler.record_function('tokenspeed.forward.v1:{"mode":"DECODE"}'):
             for _ in range(20):
-                torch.mm(a, b)
-                extra_work()
+                if graph is None:
+                    torch.mm(a, b)
+                    extra_work()
+                else:
+                    graph.replay()
         torch.cuda.synchronize()
 
     options = {}
@@ -188,11 +214,11 @@ def main():
         f"-allthreads{args.all_threads}-{args.profile_thread}"
         f"-init{args.initialize_on_main}-stack{args.with_stack}"
         f"-{args.runtime_import}"
-        f"-{args.workload}"
+        f"-{args.workload}-{args.execution}"
     )
     # The event API gives independent evidence when the Chrome exporter emits
     # invalid JSON for annotations containing quotes. Preserve the raw trace.
-    report["event_api_gpu_kernels"] = sum(
+    report["event_api_gpu_events"] = sum(
         e.device_type == torch.autograd.DeviceType.CUDA for e in profiler.events()
     )
     trace = args.output / f"{prefix}.trace.json"
