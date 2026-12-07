@@ -109,8 +109,15 @@ servers; matching a client command alone does not make these settings equal.
 `index_check` compares the existing fixed-capacity partition with an experimental
 partition based on each request's device-resident visible block count. Both use
 64 chunks, the same block score arithmetic, forced initial/local blocks and
-output addresses. The serving launcher still selects the existing partition;
-the experiment does not change NVIDIA or AMD serving behavior.
+output addresses. The serving launcher selects visible-block partitioning on
+AMD CDNA4, where rotating-cache measurements showed lower kernel time from 8K
+through one million tokens at batches 1, 8 and 64. Other architectures keep
+the capacity-based partition. No host-side length read or runtime allocation
+is added. The query/key math and graph launch geometry stay the same.
+
+The serving regression checks both compact and one-million-token page-table
+capacity against an independent causal block-selection reference for BF16
+and FP8 KV. Serving and accuracy checks must pass before evaluating throughput.
 
 The probe checks exact score equality after changing query values and shrinking
 and growing sequence lengths in captured graphs, including empty padded requests

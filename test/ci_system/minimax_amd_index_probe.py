@@ -237,7 +237,7 @@ def main() -> None:
         "device": device.name,
         "source_sha": os.environ["GITHUB_SHA"],
         "max_blocks": MAX_BLOCKS,
-        "scope": "Isolated MSA score partition experiment; serving dispatch unchanged",
+        "scope": "Isolated MSA score partition comparison; not an end-to-end benchmark",
         "results": [],
         "passed": False,
     }

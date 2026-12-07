@@ -481,7 +481,9 @@ def minimax_indexer(
                 decode_query_len=decode_query_len,
                 max_blocks=max_blocks,
                 num_chunks=num_chunks,
-                partition_by_visible_blocks=False,
+                # CDNA4 timings favor distributing actual work across the
+                # fixed grid even when the configured context is much larger.
+                partition_by_visible_blocks=current_platform().is_cdna4,
                 stride_q_n=index_q.stride(0),
                 stride_q_h=index_q.stride(1),
                 stride_q_d=index_q.stride(2),
