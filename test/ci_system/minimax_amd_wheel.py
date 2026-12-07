@@ -32,9 +32,19 @@ from pathlib import Path
 
 VERSION = "1.16.0.post20261204"
 DIGEST = "62699cca55b81570d6248c6450ab0bc4c7308d4d37efc5bde0dea3e9869b32a6"
+FILENAME = f"tokenspeed_smg-{VERSION}-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
 
 
 def download(root: Path) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    destination = root / FILENAME
+    # A pinned, verified artifact needs no metadata lookup. Keep repeated
+    # validation runs independent of PyPI availability once it is cached.
+    if (
+        destination.is_file()
+        and hashlib.sha256(destination.read_bytes()).hexdigest() == DIGEST
+    ):
+        return destination
     with urllib.request.urlopen(
         f"https://pypi.org/pypi/tokenspeed-smg/{VERSION}/json", timeout=30
     ) as response:
@@ -45,13 +55,8 @@ def download(root: Path) -> Path:
     if len(matches) != 1:
         raise ValueError("Pinned gateway wheel not found in package metadata")
     wheel = matches[0]
-    root.mkdir(parents=True, exist_ok=True)
-    destination = root / wheel["filename"]
-    if (
-        destination.is_file()
-        and hashlib.sha256(destination.read_bytes()).hexdigest() == DIGEST
-    ):
-        return destination
+    if wheel["filename"] != FILENAME:
+        raise ValueError("Pinned gateway wheel filename mismatch")
     size = wheel["size"]
     chunk_size = (size + 7) // 8
 
