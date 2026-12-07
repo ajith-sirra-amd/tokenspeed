@@ -134,6 +134,14 @@ throughput comparisons. The full client log is preserved, even when a verbose
 interval exceeds the 16 KiB console-tail limit. Observations do not change
 AgentX's warmup, request schedule, or measured window.
 
+The wrapper also audits completed `profile_export.jsonl` request records each
+interval. Any request error, cancellation or context overflow in either warmup
+or profiling fails the run and invokes client/server cleanup. The client's live
+`errors` counter can omit failures discovered later by its record processors;
+it is insufficient as a pass gate. Partial JSONL writes wait for the next poll,
+while an incomplete file at client exit fails validation. This stops a replay
+as soon as its records establish that it cannot pass the zero-error comparison.
+
 The served model name and local tokenizer path differ from a remote service;
 tokenizer file hashes and the resolved client and server commands are saved.
 
