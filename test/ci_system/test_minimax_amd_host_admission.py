@@ -23,6 +23,7 @@
 import json
 from test.ci_system.minimax_amd_host_admission import (
     GIB,
+    MAX_IDLE_RESIDENT_BYTES,
     idle_resident_bytes,
     read_admission,
 )
@@ -50,6 +51,13 @@ def test_idle_driver_memory_is_recorded_without_allocating():
     assert idle_resident_bytes(*idle_inventory()) == [4 * GIB, 5 * GIB]
 
 
+@pytest.mark.parametrize("used", [9010671616, 10149842944, MAX_IDLE_RESIDENT_BYTES])
+def test_retained_driver_memory_above_eight_gib_remains_bounded(used):
+    processes, usage = idle_inventory()
+    usage["card1"]["VRAM Total Used Memory (B)"] = str(used)
+    assert idle_resident_bytes(processes, usage) == [4 * GIB, used]
+
+
 @pytest.mark.parametrize(
     "process_list", [[{"pid": 72}], [], [{"process_info": "unknown"}]]
 )
@@ -68,7 +76,7 @@ def test_active_or_invalid_gpu_is_rejected(activity):
         idle_resident_bytes(processes, usage)
 
 
-@pytest.mark.parametrize("used", [-1, 9 * GIB, 250 * GIB])
+@pytest.mark.parametrize("used", [-1, MAX_IDLE_RESIDENT_BYTES + 1, 250 * GIB])
 def test_unexplained_memory_is_not_admitted(used):
     processes, usage = idle_inventory()
     usage["card1"]["VRAM Total Used Memory (B)"] = str(used)

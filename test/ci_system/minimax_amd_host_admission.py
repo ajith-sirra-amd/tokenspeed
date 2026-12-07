@@ -31,13 +31,14 @@ import time
 from pathlib import Path
 
 GIB = 1024**3
+MAX_IDLE_RESIDENT_BYTES = 16 * GIB
 
 
 def idle_resident_bytes(processes: list, usage: dict) -> list[int]:
     """Require every enumerated GPU to have no process and zero activity.
 
-    Bound unexplained resident memory to 8 GiB per GPU. This permits the
-    observed idle driver reservation without admitting a resident model.
+    Bound resident memory to 16 GiB per GPU. Idle driver reservations observed
+    after completed jobs can exceed 8 GiB even with no processes or activity.
     Missing or ambiguous telemetry fails closed.
     """
     if not processes or not isinstance(processes, list) or not usage:
@@ -60,7 +61,11 @@ def idle_resident_bytes(processes: list, usage: dict) -> list[int]:
         total = int(memory["VRAM Total Memory (B)"])
         if not math.isfinite(activity) or activity != 0:
             raise ValueError(f"GPU {index} is active")
-        if not 0 <= used <= 8 * GIB or total < 128 * GIB or used >= total:
+        if (
+            not 0 <= used <= MAX_IDLE_RESIDENT_BYTES
+            or total < 128 * GIB
+            or used >= total
+        ):
             raise ValueError(f"GPU {index} has unexplained memory occupancy")
         resident[index] = used
     expected = set(range(len(processes)))
