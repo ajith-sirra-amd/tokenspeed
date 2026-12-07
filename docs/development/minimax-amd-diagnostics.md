@@ -1,5 +1,23 @@
 # MiniMax AMD execution diagnostics
 
+The `minimax-amd-decode-combined` experiment combines the selected gfx950
+MXFP8 decode GEMM tiles with visible-block partitioning in the MSA decode
+scorer. Both production kernels and their direct regression tests are copied
+unchanged from the independently qualified candidates. The scorer uses the
+device-resident visible sequence length to distribute work across a fixed grid
+on CDNA4; other platforms retain capacity-based partitioning. The GEMM change
+is confined to gfx950. Main K/V stays FP8, index keys stay BF16, and the original
+prefill scorer, DSpark, PF1024 and full graphs remain selected. Combining the
+changes requires fresh TP4/TP8 serving, full GSM8K, retrieval and Host-reuse
+validation. Individual timing gains do not establish a combined TPS gain.
+
+The serving phase explicitly runs both the MSA launch/graph tests and the
+complete decode-GEMM suite before loading the model. Profiles use the same
+CPU+Proton capture as the original and individual candidates, keeping scheduled
+batch evidence separate from GPU time. The accuracy harness also reuses
+checksum-verified original task assets and bounds temporary network retries;
+its dataset, prompt, scoring and generation settings are unchanged.
+
 The manual MiniMax AMD validation workflow accepts `decoding=target` or
 `decoding=dspark`. DSpark uses the pinned checkpoint's `dspark/` directory,
 three draft tokens, and greedy target verification. The same serving harness

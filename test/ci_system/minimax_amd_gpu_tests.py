@@ -384,6 +384,19 @@ def main() -> None:
                 ],
             ),
         ]
+    if args.phase == "paths":
+        # Both kernel changes must pass their direct regressions before the
+        # combined implementation reaches full-model serving checks.
+        suites += [
+            (
+                "msa-serving",
+                ["ops/test_attention_msa.py", "-k", "prefill_and_decode or qlen4"],
+            ),
+            (
+                "decode-gemm",
+                ["amd/gfx950/ops/gemm/test_gluon_mxfp8_decode_gfx950.py"],
+            ),
+        ]
     lanes = [suites[i :: len(eligible)] for i in range(len(eligible))]
     with ThreadPoolExecutor(max_workers=len(eligible)) as pool:
         futures = [
