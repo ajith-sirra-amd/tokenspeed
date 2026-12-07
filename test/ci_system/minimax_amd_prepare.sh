@@ -131,10 +131,9 @@ download_status() {
 
 # The runtime layer adds CPU headers only; reuse its exact GPU base environment.
 environment_dir="$RUNNER_WORKSPACE/.minimax-env-${base_image_id#sha256:}"
-if [[ "$phase" == experts ]]; then
-    # Keep this upstream dependency probe out of the validated serving stack.
-    environment_dir+="-native-nvfp4-22c18880b95c"
-fi
+# This experimental branch qualifies the full dependency for native serving.
+# Never install it into the accepted MXFP8 or sparse native-probe environment.
+environment_dir+="-native-serving-22c18880b95c"
 mkdir -p "$environment_dir"
 source_mount=()
 if [[ "$phase" == runtime || "$phase" == smoke || "$phase" == accuracy || "$phase" == benchmark || "$phase" == paths || "$phase" == profile || "$phase" == long_context || "$phase" == agentic_paths || "$phase" == agentic ]]; then
@@ -191,31 +190,30 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
     fi
     source /runner-env/kernel/bin/activate
     python -c "import torch; print(\"Inherited Torch:\", torch.__version__, torch.version.hip)"
-    if [[ "$BRINGUP_PHASE" == experts ]]; then
+    if [[ "$BRINGUP_PHASE" == experts || "$BRINGUP_PHASE" == runtime || "$BRINGUP_PHASE" == smoke || "$BRINGUP_PHASE" == accuracy || "$BRINGUP_PHASE" == benchmark || "$BRINGUP_PHASE" == paths || "$BRINGUP_PHASE" == profile || "$BRINGUP_PHASE" == long_context || "$BRINGUP_PHASE" == agentic_paths || "$BRINGUP_PHASE" == agentic ]]; then
         aiter_source=/runner-env/native-aiter
         if [[ "$BRINGUP_STAGE" == setup && ! -d "$aiter_source/.git" ]]; then
             git init "$aiter_source"
             git -C "$aiter_source" remote add origin https://github.com/ROCm/aiter.git
-            git -C "$aiter_source" sparse-checkout init --cone
-            git -C "$aiter_source" sparse-checkout set aiter csrc/include \
-                csrc/kernels/nvfp4_moe csrc/py_itfs_cu csrc/pybind
+        fi
+        if [[ "$BRINGUP_STAGE" == setup ]]; then
             timeout 600 git -C "$aiter_source" fetch --depth=1 --filter=blob:none \
                 origin 22c18880b95c44a3bfdebdf4ab2dd9e7b15eb861
             timeout 600 git -C "$aiter_source" checkout --detach FETCH_HEAD
+            timeout 600 git -C "$aiter_source" submodule update --init --depth=1 \
+                3rdparty/composable_kernel
         fi
         python test/ci_system/minimax_amd_nvfp4_setup.py \
             --source "$aiter_source" --output /results
         export PYTHONPATH="$aiter_source:$PYTHONPATH"
-        export AITER_META_DIR="$aiter_source" AITER_AOT_IMPORT=1
+        export AITER_META_DIR="$aiter_source" AITER_AOT_IMPORT=0
         export AITER_ENABLE_EXPERIMENTAL=1 AITER_MAX_JOBS=16 GPU_ARCHS=gfx950
-        # This sparse dependency checkout has no CK submodule. The pinned
-        # common header selects its bundled shim with ENABLE_CK, independently
-        # of the automatic AITER_CK_FREE define from the JIT builder.
-        export ENABLE_CK=0
+        # Serving needs the ordinary package exports and kernels, including CK.
+        # The isolated probe previously skipped those with AOT import.
+        export ENABLE_CK=1
         export AITER_CONFIG_MOE_NVFP4=/results/nvfp4-deterministic.csv
-        # AOT import skips the usual enum import that builds the shared tensor
-        # binding. Opus sorting needs this binding for large prefill batches.
-        python -c "import aiter.ops.enum"
+        python -c "import aiter; from aiter.ops.moe_nvfp4 import NvFp4MoeWeights, moe_nvfp4; from aiter.ops.flydsl.moe_common import GateMode; print(aiter.__file__, aiter.ActivationType, aiter.QuantType, GateMode)"
+        git -C "$aiter_source" submodule status > /results/aiter-submodules.txt
     fi
     if [[ "$BRINGUP_STAGE" == setup ]]; then
         export PIP_CACHE_DIR=/runner-env/pip-cache
