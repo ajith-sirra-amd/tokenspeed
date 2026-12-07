@@ -31,6 +31,10 @@ import os
 import signal
 import subprocess
 import tempfile
+import time
+import urllib.request
+from datetime import datetime, timezone
+from http.client import HTTPException
 from importlib.metadata import version
 from pathlib import Path
 
@@ -42,6 +46,142 @@ DATASET_SHA256 = "29b6a19e751ff5230771519aab755f80a0f43a4ba9cf96b72d3a6a437ec992
 CLIENT_ROOT = Path("/runner-env/agentx")
 CONCURRENCY = 64
 DURATION_SECONDS = 3600
+
+
+def audit_request_records(
+    path: Path, *, offset: int, complete: bool
+) -> tuple[int, dict]:
+    """Reject failed warmup/profiling requests, including parser-side failures.
+
+    The live progress counter can omit failures discovered by record processors.
+    Read complete JSONL records only; a partially flushed line waits for the next
+    observation, but cannot be accepted after the client exits.
+    """
+    counts = {"warmup": 0, "profiling": 0}
+    if not path.is_file():
+        if complete:
+            raise ValueError("AgentX exited without request records")
+        return offset, counts
+    with path.open("rb") as stream:
+        if stream.seek(0, os.SEEK_END) < offset:
+            raise ValueError("AgentX request log was truncated during replay")
+        stream.seek(offset)
+        while line := stream.readline(1048577):
+            if len(line) > 1048576:
+                raise ValueError("AgentX request record exceeds diagnostic limit")
+            if not line.endswith(b"\n"):
+                if complete:
+                    raise ValueError("AgentX exited with an incomplete request record")
+                break
+            row = json.loads(line)
+            metadata = row["metadata"]
+            phase = metadata["benchmark_phase"]
+            if phase not in counts:
+                raise ValueError(f"Unreviewed AgentX request phase: {phase}")
+            if (
+                row.get("error")
+                or metadata["was_cancelled"]
+                or metadata["context_overflow_skip"]
+            ):
+                raise ValueError(
+                    f"AgentX {phase} request failed: {metadata['x_request_id']}; "
+                    f"error={row.get('error')}, cancelled={metadata['was_cancelled']}, "
+                    f"context_overflow={metadata['context_overflow_skip']}"
+                )
+            counts[phase] += 1
+            offset = stream.tell()
+    return offset, counts
+
+
+def client_progress(
+    log_path: Path, *, offset: int, metrics_url: str
+) -> tuple[dict, int]:
+    """Read bounded diagnostic tails; unavailable telemetry must not stop replay."""
+    with log_path.open("rb") as stream:
+        size = stream.seek(0, os.SEEK_END)
+        # A verbose client must not flood the Actions log. Keep the source log
+        # intact and say explicitly when this progress sample omits bytes.
+        start = max(min(offset, size), size - 16384)
+        stream.seek(start)
+        tail = stream.read(16384).decode("utf-8", errors="replace")
+        next_offset = stream.tell()
+    progress = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "client_log_bytes": size,
+        "omitted_log_bytes": max(0, start - offset),
+        "client_log_tail": tail,
+    }
+    names = {
+        "tokenspeed:num_requests_running",
+        "tokenspeed:num_requests_waiting",
+        "tokenspeed:num_requests_inflight",
+        "tokenspeed:prompt_tokens_total",
+        "tokenspeed:completion_tokens_total",
+        "tokenspeed:num_resident_kv_tokens",
+        "tokenspeed:num_free_tokens",
+    }
+    try:
+        with urllib.request.urlopen(metrics_url, timeout=2) as response:
+            metrics = response.read(1048577)
+        if len(metrics) > 1048576:
+            raise ValueError("Metrics response exceeds diagnostic limit")
+        progress["server_metrics"] = [
+            line
+            for line in metrics.decode("utf-8").splitlines()
+            if line.split("{", 1)[0].split(" ", 1)[0] in names
+        ]
+    except (OSError, HTTPException, ValueError) as exc:
+        # These are observations, never benchmark results or readiness gates.
+        progress["metrics_error"] = str(exc)
+    return progress, next_offset
+
+
+def wait_for_client(
+    process: subprocess.Popen,
+    output: Path,
+    *,
+    metrics_url: str,
+    timeout_seconds: float,
+    interval_seconds: float,
+) -> int:
+    """Expose client/server progress without changing the stock client's timing."""
+    if timeout_seconds <= 0 or interval_seconds <= 0:
+        raise ValueError("Client timeout and progress interval must be positive")
+    started = time.monotonic()
+    deadline = started + timeout_seconds
+    offset = 0
+    record_offset = 0
+    record_counts = {"warmup": 0, "profiling": 0}
+    with (output / "agentic-progress.jsonl").open("w") as observations:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(process.args, timeout_seconds)
+            try:
+                status = process.wait(timeout=min(interval_seconds, remaining))
+            except subprocess.TimeoutExpired:
+                status = None
+            record_offset, new_counts = audit_request_records(
+                output / "agentx-artifacts/profile_export.jsonl",
+                offset=record_offset,
+                complete=status is not None,
+            )
+            for phase, count in new_counts.items():
+                record_counts[phase] += count
+            progress, offset = client_progress(
+                output / "agentic-client.log", offset=offset, metrics_url=metrics_url
+            )
+            progress["client_elapsed_seconds"] = round(time.monotonic() - started, 3)
+            progress["client_exit_code"] = status
+            progress["successful_request_records"] = record_counts
+            observations.write(json.dumps(progress) + "\n")
+            observations.flush()
+            tail = progress.pop("client_log_tail")
+            print(f"AgentX progress: {json.dumps(progress)}", flush=True)
+            if tail:
+                print(tail, flush=True)
+            if status is not None:
+                return status
 
 
 def client_environment(root: Path) -> dict[str, str]:
@@ -308,7 +448,13 @@ def run_agentic(base: str, output: Path, model_path: Path, *, tp: int) -> None:
             start_new_session=True,
         )
         try:
-            status = process.wait(timeout=9000)
+            status = wait_for_client(
+                process,
+                output,
+                metrics_url="http://127.0.0.1:8081/metrics",
+                timeout_seconds=9000,
+                interval_seconds=30,
+            )
         finally:
             try:
                 os.killpg(process.pid, signal.SIGTERM)
