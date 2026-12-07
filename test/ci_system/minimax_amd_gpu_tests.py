@@ -341,6 +341,20 @@ def main() -> None:
         suites.append(
             ("nvfp4-lifecycle", [f"{probe}::test_native_release_resume", "-s"])
         )
+        suites += [
+            (
+                f"nvfp4-padded-{shape}",
+                [f"{probe}::test_native_padded_routes_and_graph[{shape}]", "-s"],
+            )
+            for shape in ("tp4_decode", "tp8_decode", "tp4_prefill", "tp8_prefill")
+        ]
+        suites += [
+            ("nvfp4-padded-empty", [f"{probe}::test_native_padded_empty_batch", "-s"]),
+            (
+                "nvfp4-padded-lifecycle",
+                [f"{probe}::test_native_padded_release_resume", "-s"],
+            ),
+        ]
     if args.phase in (
         "runtime",
         "smoke",

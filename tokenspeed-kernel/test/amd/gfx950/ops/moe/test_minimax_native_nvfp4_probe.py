@@ -36,6 +36,7 @@ from pathlib import Path
 
 import pytest
 import torch
+from tokenspeed_kernel.thirdparty.aiter.nvfp4 import apply_native_nvfp4_experts
 from utils import is_cdna4
 
 if not is_cdna4():
@@ -134,7 +135,7 @@ def _check(actual, expected):
             {
                 "normalized_rms_error": (
                     (actual.float() - expected).square().mean().sqrt()
-                    / expected.square().mean().sqrt()
+                    / expected.square().mean().sqrt().clamp_min(1e-8)
                 ).item()
             }
         ),
@@ -191,7 +192,7 @@ def test_native_arithmetic_and_graph(shape, scale):
         _check(captured, _reference(x, raw, ids, routes))
 
 
-def _lifecycle():
+def _lifecycle(*, masked_routes):
     from torch_memory_saver import TorchMemorySaver
 
     torch.manual_seed(6127)
@@ -199,6 +200,17 @@ def _lifecycle():
     with saver.region(tag="weights", enable_cpu_backup=True):
         weights = NvFp4MoeWeights(*_raw_weights(384))
         cases = [_inputs(tokens, 0.1) for tokens in (1, 17, 256, 2048)]
+        if masked_routes:
+            for _, ids, routes in cases:
+                ids[:, 2:] = -1
+                ids[0] = -1
+                routes[ids < 0] = torch.nan
+
+    def apply(x, ids, routes):
+        if masked_routes:
+            return apply_native_nvfp4_experts(x, weights, routes, ids)
+        return moe_nvfp4(weights, x, ids, routes)
+
     persistent = [
         weights.w13,
         weights.w2,
@@ -211,7 +223,7 @@ def _lifecycle():
     pointers = [tensor.data_ptr() for tensor in persistent]
     snapshots = [tensor.cpu() for tensor in persistent]
     for x, ids, routes in cases:
-        expected = moe_nvfp4(weights, x, ids, routes).cpu()
+        expected = apply(x, ids, routes).cpu()
         _assert_reduce(weights, x.shape[0])
         for cycle in range(3):
             gc.collect()
@@ -229,8 +241,10 @@ def _lifecycle():
             saver.resume(tag="weights")
             for tensor, pointer, snapshot in zip(persistent, pointers, snapshots):
                 assert tensor.data_ptr() == pointer
-                torch.testing.assert_close(tensor.cpu(), snapshot, rtol=0, atol=0)
-            actual = moe_nvfp4(weights, x, ids, routes).cpu()
+                torch.testing.assert_close(
+                    tensor.cpu(), snapshot, rtol=0, atol=0, equal_nan=True
+                )
+            actual = apply(x, ids, routes).cpu()
             torch.testing.assert_close(actual, expected, rtol=0, atol=0)
             print(
                 json.dumps(
@@ -250,7 +264,88 @@ def test_native_release_resume():
     source = (
         "import sys,runpy; "
         f"sys.path.insert(0, {str(Path(__file__).resolve().parents[4])!r}); "
-        f"runpy.run_path({__file__!r})['_lifecycle']()"
+        f"runpy.run_path({__file__!r})['_lifecycle'](masked_routes=False)"
+    )
+    with torch_memory_saver.configure_subprocess():
+        subprocess.run(
+            [sys.executable, "-c", source],
+            check=True,
+            timeout=1200,
+            env=dict(os.environ),
+        )
+
+
+@pytest.mark.parametrize(
+    "shape", ["tp4_decode", "tp8_decode", "tp4_prefill", "tp8_prefill"]
+)
+def test_native_padded_routes_and_graph(shape):
+    torch.manual_seed(4918)
+    intermediate, tokens = SHAPES[shape]
+    raw = _raw_weights(intermediate)
+    weights = NvFp4MoeWeights(*raw)
+    x, ids, routes = _inputs(tokens, 0.1)
+    # Warm the same adapter that will be captured, without passing -1 to AITER.
+    apply_native_nvfp4_experts(x, weights, routes, ids)
+    _assert_reduce(weights, tokens)
+    torch.cuda.synchronize()
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        captured = apply_native_nvfp4_experts(x, weights, routes, ids)
+    for replay in range(3):
+        next_x, next_ids, next_routes = _inputs(tokens, 0.1)
+        next_routes *= 1.7
+        if replay == 1:
+            next_ids.fill_(-1)
+        else:
+            next_ids[replay::3, 1:] = -1
+            next_ids[0] = -1
+        next_routes[next_ids < 0] = torch.nan
+        x.copy_(next_x)
+        ids.copy_(next_ids)
+        routes.copy_(next_routes)
+        graph.replay()
+        eager = apply_native_nvfp4_experts(x, weights, routes, ids)
+        torch.cuda.synchronize()
+        torch.testing.assert_close(captured, eager, rtol=0, atol=0)
+        _check(captured, _reference(x, raw, ids, routes))
+        masked_rows = (ids < 0).all(-1)
+        assert torch.count_nonzero(captured[masked_rows]) == 0
+    print(
+        "NATIVE_PADDED_ROUTES "
+        + json.dumps(
+            {
+                "shape": shape,
+                "passed": True,
+                "graph_replays": 3,
+                "all_masked_replays": 1,
+                "masked_weight_nan": True,
+            }
+        ),
+        flush=True,
+    )
+
+
+def test_native_padded_empty_batch():
+    torch.manual_seed(1321)
+    weights = NvFp4MoeWeights(*_raw_weights(384))
+    x = torch.empty(0, HIDDEN, device="cuda", dtype=torch.bfloat16)
+    ids = torch.empty(0, TOPK, device="cuda", dtype=torch.int32)
+    routes = torch.empty(0, TOPK, device="cuda", dtype=torch.float32)
+    result = apply_native_nvfp4_experts(x, weights, routes, ids)
+    assert (
+        result.shape == x.shape
+        and result.dtype == x.dtype
+        and result.device == x.device
+    )
+
+
+def test_native_padded_release_resume():
+    import torch_memory_saver
+
+    source = (
+        "import sys,runpy; "
+        f"sys.path.insert(0, {str(Path(__file__).resolve().parents[4])!r}); "
+        f"runpy.run_path({__file__!r})['_lifecycle'](masked_routes=True)"
     )
     with torch_memory_saver.configure_subprocess():
         subprocess.run(
