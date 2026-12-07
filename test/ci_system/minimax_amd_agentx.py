@@ -48,6 +48,51 @@ CONCURRENCY = 64
 DURATION_SECONDS = 3600
 
 
+def audit_request_records(
+    path: Path, *, offset: int, complete: bool
+) -> tuple[int, dict]:
+    """Reject failed warmup/profiling requests, including parser-side failures.
+
+    The live progress counter can omit failures discovered by record processors.
+    Read complete JSONL records only; a partially flushed line waits for the next
+    observation, but cannot be accepted after the client exits.
+    """
+    counts = {"warmup": 0, "profiling": 0}
+    if not path.is_file():
+        if complete:
+            raise ValueError("AgentX exited without request records")
+        return offset, counts
+    with path.open("rb") as stream:
+        if stream.seek(0, os.SEEK_END) < offset:
+            raise ValueError("AgentX request log was truncated during replay")
+        stream.seek(offset)
+        while line := stream.readline(1048577):
+            if len(line) > 1048576:
+                raise ValueError("AgentX request record exceeds diagnostic limit")
+            if not line.endswith(b"\n"):
+                if complete:
+                    raise ValueError("AgentX exited with an incomplete request record")
+                break
+            row = json.loads(line)
+            metadata = row["metadata"]
+            phase = metadata["benchmark_phase"]
+            if phase not in counts:
+                raise ValueError(f"Unreviewed AgentX request phase: {phase}")
+            if (
+                row.get("error")
+                or metadata["was_cancelled"]
+                or metadata["context_overflow_skip"]
+            ):
+                raise ValueError(
+                    f"AgentX {phase} request failed: {metadata['x_request_id']}; "
+                    f"error={row.get('error')}, cancelled={metadata['was_cancelled']}, "
+                    f"context_overflow={metadata['context_overflow_skip']}"
+                )
+            counts[phase] += 1
+            offset = stream.tell()
+    return offset, counts
+
+
 def client_progress(
     log_path: Path, *, offset: int, metrics_url: str
 ) -> tuple[dict, int]:
@@ -105,6 +150,8 @@ def wait_for_client(
     started = time.monotonic()
     deadline = started + timeout_seconds
     offset = 0
+    record_offset = 0
+    record_counts = {"warmup": 0, "profiling": 0}
     with (output / "agentic-progress.jsonl").open("w") as observations:
         while True:
             remaining = deadline - time.monotonic()
@@ -114,11 +161,19 @@ def wait_for_client(
                 status = process.wait(timeout=min(interval_seconds, remaining))
             except subprocess.TimeoutExpired:
                 status = None
+            record_offset, new_counts = audit_request_records(
+                output / "agentx-artifacts/profile_export.jsonl",
+                offset=record_offset,
+                complete=status is not None,
+            )
+            for phase, count in new_counts.items():
+                record_counts[phase] += count
             progress, offset = client_progress(
                 output / "agentic-client.log", offset=offset, metrics_url=metrics_url
             )
             progress["client_elapsed_seconds"] = round(time.monotonic() - started, 3)
             progress["client_exit_code"] = status
+            progress["successful_request_records"] = record_counts
             observations.write(json.dumps(progress) + "\n")
             observations.flush()
             tail = progress.pop("client_log_tail")

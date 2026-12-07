@@ -25,6 +25,7 @@ import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from test.ci_system.minimax_amd_agentx import (
+    audit_request_records,
     client_environment,
     client_progress,
     summarize_report,
@@ -33,6 +34,65 @@ from test.ci_system.minimax_amd_agentx import (
 from threading import Thread
 
 import pytest
+
+
+def record(phase="warmup"):
+    return {
+        "metadata": {
+            "benchmark_phase": phase,
+            "was_cancelled": False,
+            "context_overflow_skip": False,
+            "x_request_id": "test-request",
+        },
+        "metrics": {"usage_completion_tokens": {"value": 1, "unit": "tokens"}},
+    }
+
+
+def test_record_reader_waits_for_partial_writes_and_counts_phases(tmp_path):
+    path = tmp_path / "records.jsonl"
+    assert audit_request_records(path, offset=0, complete=False) == (
+        0,
+        {"warmup": 0, "profiling": 0},
+    )
+    first = json.dumps(record()) + "\n"
+    second = json.dumps(record("profiling")) + "\n"
+    path.write_text(first + second[:20])
+    offset, counts = audit_request_records(path, offset=0, complete=False)
+    assert offset == len(first)
+    assert counts == {"warmup": 1, "profiling": 0}
+    with path.open("a") as stream:
+        stream.write(second[20:])
+    end, counts = audit_request_records(path, offset=offset, complete=True)
+    assert end == path.stat().st_size
+    assert counts == {"warmup": 0, "profiling": 1}
+
+
+@pytest.mark.parametrize("phase", ["warmup", "profiling"])
+@pytest.mark.parametrize("failure", ["error", "was_cancelled", "context_overflow_skip"])
+def test_failed_request_cannot_pass_even_during_warmup(tmp_path, phase, failure):
+    row = record(phase)
+    if failure == "error":
+        row["metrics"] = {}
+        row["error"] = {"type": "InvalidInferenceResultError", "message": "No content"}
+    else:
+        row["metadata"][failure] = True
+    path = tmp_path / "records.jsonl"
+    path.write_text(json.dumps(row) + "\n")
+    with pytest.raises(ValueError, match=f"{phase} request failed"):
+        audit_request_records(path, offset=0, complete=False)
+
+
+@pytest.mark.parametrize("failure", ["missing", "partial", "truncated"])
+def test_incomplete_final_request_evidence_fails(tmp_path, failure):
+    path = tmp_path / "records.jsonl"
+    offset = 0
+    if failure == "partial":
+        path.write_text(json.dumps(record()))
+    elif failure == "truncated":
+        path.write_text("")
+        offset = 10
+    with pytest.raises(ValueError):
+        audit_request_records(path, offset=offset, complete=True)
 
 
 @pytest.fixture
@@ -103,6 +163,9 @@ def test_progress_bounds_output_without_truncating_source(tmp_path, metrics_serv
 def test_wait_reports_live_progress_and_preserves_exit_code(
     tmp_path, metrics_server, exit_code, capsys
 ):
+    artifact = tmp_path / "agentx-artifacts"
+    artifact.mkdir()
+    (artifact / "profile_export.jsonl").write_text(json.dumps(record()) + "\n")
     with (tmp_path / "agentic-client.log").open("w") as log:
         process = subprocess.Popen(
             [
@@ -134,6 +197,31 @@ def test_wait_reports_live_progress_and_preserves_exit_code(
     assert observations[-1]["client_exit_code"] == exit_code
     assert "WARMUP" in capsys.readouterr().out
     assert "DONE" in "".join(row["client_log_tail"] for row in observations)
+
+
+def test_wait_rejects_failed_records_before_client_exits(tmp_path, metrics_server):
+    artifact = tmp_path / "agentx-artifacts"
+    artifact.mkdir()
+    row = record()
+    row["error"] = {"type": "InvalidInferenceResultError", "message": "No content"}
+    (artifact / "profile_export.jsonl").write_text(json.dumps(row) + "\n")
+    with (tmp_path / "agentic-client.log").open("w") as log:
+        process = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"], stdout=log
+        )
+        try:
+            with pytest.raises(ValueError, match="warmup request failed"):
+                wait_for_client(
+                    process,
+                    tmp_path,
+                    metrics_url=metrics_server,
+                    timeout_seconds=5,
+                    interval_seconds=0.03,
+                )
+            assert process.poll() is None
+        finally:
+            process.kill()
+            process.wait()
 
 
 def test_wait_timeout_preserves_progress_and_unavailable_metrics(
