@@ -73,17 +73,25 @@ layers. Skipping either of the individual round-trip/packing/compilation suites
 fails validation. NVIDIA layer-ready flag tests are excluded on AMD; the AMD
 serving path uses events to signal completed layers.
 
-`agentic_paths` uses three different million-token archives with the passkey near
-10%, 50% and 90% of the input. Their early prefixes differ, so their combined
-cache footprint exceeds the 2,097,152-token device pool. Repeating the first
+This capacity experiment requests a 3,145,728-token device pool and preserves
+the previous requested Host pool of 8,388,608 token slots. It changes no model
+or kernel implementation. The server uses FP8 main KV, BF16 index/draft KV,
+real DSpark and the explicitly selected Host transport. Compare against a
+matching FP8/transport baseline before attributing performance to capacity.
+
+`agentic_paths` plans enough different million-token archives to evict at least
+75% of the first archive under LRU; observed counters must verify this estimate.
+This pool requires four archives with the passkey near 10%, 50%, 90% and 10% of
+the input. Their early prefixes differ, so their combined cache footprint
+exceeds the device pool. Repeating the first
 archive must still return the correct answer, with at least 90% total prefix
 reuse and at least 75% host-prefix hits, measured from server counter deltas.
 
 This configuration sets a 1,048,576-token context limit, 128 sequence slots with
-matching graph capture capacity, and Host L2 at four times the device block
-count using direct transfers and write-through publication. Ratio-based host
+matching graph capture capacity, and Host L2 at 8/3 times the device block
+count with write-through publication. Ratio-based host
 allocation respects the runtime's per-rank host-memory budget; inspect its
-resolved allocation and any cap in the server log. All four requests check the
+resolved allocation and any cap in the server log. All five requests check the
 reported prompt length for truncation. JIT and data-plane sync guards remain
 enabled. This is a prerequisite for full-context replay, not an agentic
 throughput measurement or a comprehensive retrieval evaluation.

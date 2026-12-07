@@ -20,7 +20,7 @@
 
 from __future__ import annotations
 
-from test.ci_system.minimax_amd_agentic_paths import check_host_reuse
+from test.ci_system.minimax_amd_agentic_paths import archive_fractions, check_host_reuse
 
 import pytest
 
@@ -43,3 +43,22 @@ def test_false_host_reuse_or_invalid_counters_fail(prompt, device, host):
     after = {"prompt": prompt, "device_hit": device, "host_hit": host, "peer_hit": 0}
     with pytest.raises(ValueError):
         check_host_reuse(before, after)
+
+
+@pytest.mark.parametrize("device_tokens", [1_000_000, 2_097_152, 2_900_000, 3_145_728])
+def test_archive_plan_exceeds_device_capacity_by_host_reuse_requirement(device_tokens):
+    input_tokens = 1_000_000
+    fractions = archive_fractions(
+        device_tokens=device_tokens, input_tokens=input_tokens
+    )
+    assert len(fractions) * input_tokens - device_tokens >= 3 * input_tokens // 4
+    assert (len(fractions) - 1) * input_tokens - device_tokens < 3 * input_tokens // 4
+    assert all(0 < fraction < 1 for fraction in fractions)
+    if len(fractions) >= 3:
+        assert set(fractions) == {0.1, 0.5, 0.9}
+
+
+@pytest.mark.parametrize("device_tokens,input_tokens", [(0, 0), (10, -1), (9, 10)])
+def test_archive_plan_rejects_impossible_input(device_tokens, input_tokens):
+    with pytest.raises(ValueError):
+        archive_fractions(device_tokens=device_tokens, input_tokens=input_tokens)

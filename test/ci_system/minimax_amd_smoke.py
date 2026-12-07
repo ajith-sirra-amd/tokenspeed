@@ -35,6 +35,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from test.ci_system.minimax_amd_checkpoint import MODEL, REVISION, verify_snapshot
 
+AGENTIC_DEVICE_TOKENS = 3_145_728
+AGENTIC_HOST_TOKENS = 8_388_608
+
 
 def attention_backend() -> str:
     """Resolve the bring-up backend before loading the full checkpoint."""
@@ -218,7 +221,7 @@ def run_smoke(
         str(context_limit),
         "--max-total-tokens",
         (
-            "2097152"
+            str(AGENTIC_DEVICE_TOKENS)
             if agentic_validation
             else ("655360" if validation != "smoke" else "16384")
         ),
@@ -255,7 +258,7 @@ def run_smoke(
                 *(
                     [
                         "--kvstore-ratio",
-                        "4",
+                        str(AGENTIC_HOST_TOKENS / AGENTIC_DEVICE_TOKENS),
                         "--kvstore-io-backend",
                         host_cache_io,
                         "--kvstore-write-policy",

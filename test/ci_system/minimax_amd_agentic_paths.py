@@ -29,10 +29,26 @@ from pathlib import Path
 from test.ci_system.minimax_amd_benchmark import cache_counters, cache_hit_percent
 from test.ci_system.minimax_amd_long_context import assemble_prompt, check_retrieval
 from test.ci_system.minimax_amd_paths import inflight_requests
-from test.ci_system.minimax_amd_smoke import request_json
+from test.ci_system.minimax_amd_smoke import (
+    AGENTIC_DEVICE_TOKENS,
+    AGENTIC_HOST_TOKENS,
+    request_json,
+)
 
 INPUT_TOKENS = 1_000_000
-DEVICE_TOKENS = 2_097_152
+
+
+def archive_fractions(*, device_tokens: int, input_tokens: int) -> tuple[float, ...]:
+    """Plan enough distinct archives to evict at least 75% of the first one.
+
+    This is an LRU footprint estimate; observed counter deltas must still
+    establish actual Host reuse. Repeat the three needle positions as needed.
+    """
+    if input_tokens <= 0 or device_tokens < input_tokens:
+        raise ValueError("The device pool must fit a positive-length archive")
+    minimum_eviction = (3 * input_tokens + 3) // 4
+    count = (device_tokens + minimum_eviction + input_tokens - 1) // input_tokens
+    return tuple((0.1, 0.5, 0.9)[index % 3] for index in range(count))
 
 
 def check_host_reuse(before: dict, after: dict) -> dict:
@@ -57,17 +73,21 @@ def validate_agentic_paths(
         "The archive contains routine weather observations and ordinary records.\n",
         add_special_tokens=False,
     )
+    fractions = archive_fractions(
+        device_tokens=AGENTIC_DEVICE_TOKENS, input_tokens=INPUT_TOKENS
+    )
     report = {
         "tp": tp,
         "input_tokens": INPUT_TOKENS,
-        "device_tokens": DEVICE_TOKENS,
+        "device_tokens": AGENTIC_DEVICE_TOKENS,
+        "requested_host_tokens": AGENTIC_HOST_TOKENS,
         "scope": "Million-token retrieval and host-cache reuse; not agentic throughput or exhaustive long-context accuracy",
         "checks": [],
         "passed": False,
     }
     prompts = []
     expected_keys = []
-    for index, fraction in enumerate((0.1, 0.5, 0.9)):
+    for index, fraction in enumerate(fractions):
         key = str(73421986 + 7919 * index)
         marker = "INSERT_THE_RECORDS_HERE"
         template = tokenizer.apply_chat_template(
@@ -97,10 +117,10 @@ def validate_agentic_paths(
         )
         prompts.append(prompt)
         expected_keys.append(key)
-    # Unique early prefixes make three million-token archives exceed the
-    # two-million-token device pool, while fitting in the larger Host L2 pool.
-    for first in range(3):
-        for second in range(first + 1, 3):
+    # Unique early prefixes exceed the selected device pool; observed metrics
+    # below prove that the repeat really restores Host data.
+    for first in range(len(prompts)):
+        for second in range(first + 1, len(prompts)):
             if prompts[first][:256] == prompts[second][:256]:
                 raise ValueError("Archives must diverge in their first 256 tokens")
 
@@ -131,7 +151,7 @@ def validate_agentic_paths(
         )
         row = {
             "archive": index,
-            "needle_fraction": (0.1, 0.5, 0.9)[index],
+            "needle_fraction": fractions[index],
             "repeat": repeat,
             "elapsed_seconds": time.monotonic() - started,
             "response": response,
@@ -150,7 +170,7 @@ def validate_agentic_paths(
         )
         print(json.dumps({k: v for k, v in row.items() if k != "response"}), flush=True)
 
-    for index in range(3):
+    for index in range(len(prompts)):
         run(index, repeat=False)
         metrics_when_idle()
     before_text, before = metrics_when_idle()
