@@ -210,7 +210,7 @@ transport corruption or mismatched cache-write/read scales.
 The isolated `kernels` experiment on the Iris probe branch uses TP4 or TP8 and
 hidden width 6,144. It compares the selected row-owned reduction, which launches
 once per 128-row window, with the existing ordinary and persistent staged pull plus residual RMSNorm.
-Both staged measurements includes its input copy and both publication/completion
+Each staged measurement includes its input copy and both publication/completion
 barriers. Production path selection is unchanged.
 
 The numerical contracts differ in the existing implementations: row ownership
@@ -222,8 +222,9 @@ reference and that the test inputs expose the rounding difference.
 
 All three timed paths require exact BF16 residual output and at most one BF16 step
 of normalized-output difference against an independent reference. Cases cover
-64, 128, 129, 256, 257, 512, 1,024 and 2,048 rows, changing graph inputs and a
-late rank on each replay. Every rank writes six interleaved timing samples per
+64, 128, 129, 256, 257, 512, 1,024, 2,048, 4,096, 8,192, 16,384 and 32,768 rows,
+changing graph inputs and a late rank on each replay. The larger cases assess
+whether the 128-row window becomes costly at larger prefill budgets. Every rank writes six interleaved timing samples per
 path from 32-call graphs. These are warm-input multi-GPU operator diagnostics;
 they do not measure serving TPS or MI355X performance. The 128-row progress
 bound is unchanged. Future serving integration still needs model accuracy and

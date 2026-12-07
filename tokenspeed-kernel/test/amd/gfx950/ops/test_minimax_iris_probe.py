@@ -21,7 +21,7 @@
 """Compare row windows and staged reductions at MiniMax's hidden width.
 
 This is a multi-GPU operator diagnostic, not a serving benchmark. Runtime
-selection remains unchanged. Both timed paths round the peer sum to BF16.
+selection remains unchanged. All timed paths round the peer sum to BF16.
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ from tokenspeed_kernel.ops.communication.iris import create_iris_ar_rmsnorm_stat
 from utils import is_cdna4
 
 pytestmark = pytest.mark.skipif(not is_cdna4(), reason="gfx950 Iris probe")
-ROWS = (64, 128, 129, 256, 257, 512, 1024, 2048)
+ROWS = (64, 128, 129, 256, 257, 512, 1024, 2048, 4096, 8192, 16384, 32768)
 WIDTH, EPS, REPEATS = 6144, 1e-5, 32
 MODES = ("row_owned", "staged_bf16", "staged_persistent_bf16")
 
