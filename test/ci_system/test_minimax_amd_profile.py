@@ -107,6 +107,34 @@ def test_cpu_only_capture_is_rejected(tmp_path):
         summarize_kernels([path], expected_ranks=1, expected_stages=("",))
 
 
+def test_proton_trace_counts_device_kernels_and_excludes_host_scopes(tmp_path):
+    path = tmp_path / "minimax-TP0-DECODE.proton.chrome_trace"
+    path.write_text(
+        json.dumps(
+            {
+                "displayTimeUnit": "us",
+                "traceEvents": [
+                    event("gemm", "kernel", 1250),
+                    event("launch", "scope", 90000),
+                    event("copy", "gpu_memcpy", 4000),
+                ],
+            }
+        )
+    )
+    report = summarize_kernels([path], expected_ranks=1, expected_stages=("DECODE",))
+    assert report["total_kernel_ms"] == 1.25
+    assert report["top_10"][0]["kernel"] == "gemm"
+    assert report["top_10"][0]["percent_kernel_time"] == 100
+    assert len(report["all_kernels"]) == 1
+
+
+def test_proton_host_scopes_do_not_satisfy_gpu_capture(tmp_path):
+    path = tmp_path / "minimax-TP0-DECODE.proton.chrome_trace"
+    path.write_text(json.dumps({"traceEvents": [event("gemm", "scope", 1250)]}))
+    with pytest.raises(ValueError, match="No GPU kernel events"):
+        summarize_kernels([path], expected_ranks=1, expected_stages=("DECODE",))
+
+
 def broken_annotation_trace(root: Path, extra_event: dict) -> Path:
     path = root / "minimax-TP0.trace.json.gz"
     raw = (

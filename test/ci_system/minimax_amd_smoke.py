@@ -244,6 +244,11 @@ def run_smoke(
         if validation == "profile":
             environment["HSA_TOOLS_DISABLE_REGISTER"] = "0"
             environment["KINETO_LOG_LEVEL"] = "0"
+            # The native Proton endpoint owns GPU collection in this experiment;
+            # leave Torch/Kineto GPU collection off to avoid competing clients.
+            environment["TOKENSPEED_KERNEL_PROFILE_DATA"] = "trace"
+            environment["TOKENSPEED_KERNEL_PROFILE_BACKEND"] = "roctracer"
+            environment["TOKENSPEED_KERNEL_PROFILE_OUTPUT_FORMAT"] = "chrome_trace"
         (output / "validation-environment.json").write_text(
             json.dumps(
                 {
@@ -254,6 +259,9 @@ def run_smoke(
                         "AITER_FLYDSL_FORCE_REDUCE",
                         "HSA_TOOLS_DISABLE_REGISTER",
                         "KINETO_LOG_LEVEL",
+                        "TOKENSPEED_KERNEL_PROFILE_DATA",
+                        "TOKENSPEED_KERNEL_PROFILE_BACKEND",
+                        "TOKENSPEED_KERNEL_PROFILE_OUTPUT_FORMAT",
                     )
                 },
                 indent=2,

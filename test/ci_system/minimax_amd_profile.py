@@ -93,6 +93,8 @@ def check_profile_started(response: dict) -> None:
 
 def read_trace(path: Path) -> tuple[list[dict], int]:
     """Read events, repairing only ROCm's unescaped forward annotation in a copy."""
+    if path.name.endswith(".proton.chrome_trace"):
+        return json.loads(path.read_text())["traceEvents"], 0
     with gzip.open(path, "rt") as source:
         raw = source.read()
     try:
@@ -131,7 +133,11 @@ def summarize_kernels(
     captures = set()
     repaired_traces = {}
     for path in paths:
-        match = re.search(r"-TP(\d+)(?:-(EXTEND|DECODE))?\.trace\.json\.gz$", path.name)
+        match = re.search(
+            r"-TP(\d+)(?:-(EXTEND|DECODE))?"
+            r"(?:\.trace\.json\.gz|\.proton\.chrome_trace)$",
+            path.name,
+        )
         if match is None or (int(match[1]), match[2] or "") in captures:
             raise ValueError(f"Unexpected or duplicate TP trace: {path}")
         captures.add((int(match[1]), match[2] or ""))
@@ -200,6 +206,7 @@ def profile_server(
         "concurrency": 64,
         "input_tokens": INPUT_TOKENS,
         "shared_prefix_tokens": PREFIX_TOKENS,
+        "profiler": "proton",
         "profile_output_tokens": 32,
         "scope": "12 prefill and 12 decode forwards; sampled kernel time, not benchmark throughput.",
     }
@@ -244,7 +251,7 @@ def profile_server(
     trace_dir = output / "traces"
     capture = {
         "output_dir": str(trace_dir),
-        "activities": ["CPU", "GPU"],
+        "activities": ["PROTON"],
         "num_steps": 12,
         "profile_by_stage": True,
         "with_stack": False,
@@ -256,14 +263,14 @@ def profile_server(
     check_profile_started(response)
     results = workload(32)
     (output / "profile-requests.json").write_text(json.dumps(results, indent=2))
-    paths = sorted(trace_dir.glob("*.trace.json.gz"))
+    paths = sorted(trace_dir.glob("*.proton.chrome_trace"))
     summary = summarize_kernels(
         paths, expected_ranks=tp, expected_stages=("EXTEND", "DECODE")
     )
     summary.update(plan)
     summary["by_stage"] = {
         stage: summarize_kernels(
-            [p for p in paths if p.name.endswith(f"-{stage}.trace.json.gz")],
+            [p for p in paths if p.name.endswith(f"-{stage}.proton.chrome_trace")],
             expected_ranks=tp,
             expected_stages=(stage,),
         )

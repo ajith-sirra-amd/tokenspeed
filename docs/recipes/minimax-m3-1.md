@@ -100,6 +100,16 @@ The validation workflow's `paths` task also enables the upstream model-CI
 checks for forward-path host synchronization and JIT specialization after
 startup. These checks must pass before claiming upstream CI compatibility.
 
+The experimental `profile` task uses the native `/start_profile` endpoint
+with `activities: ["PROTON"]`, ROCm's `roctracer` backend and Chrome trace
+output. It captures 12 prefill and 12 decode forwards on every TP rank after
+warming an 8K shared-prefix workload at C64. It keeps the traces and reports
+the ten largest sums of device kernel durations, separately for prefill and
+decode. CPU scopes and copies are excluded; a missing rank, stage or GPU
+kernel record fails the task. Summed kernel time across GPUs is not elapsed
+request time or benchmark throughput. This diagnostic tests an alternative
+to Torch GPU profiling; successful capture is not assumed.
+
 #### Full GSM8K validation
 
 The MiniMax AMD validation workflow's `accuracy` task evaluates all 1,319
