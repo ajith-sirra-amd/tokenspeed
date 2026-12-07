@@ -139,6 +139,20 @@ servers; matching a client command alone does not make these settings equal.
 
 ### FP8 KV with host-cache and AgentX validation
 
+On the `minimax-amd-index-cache-fp8-probe` experiment branch, `kernels` runs
+twelve isolated index-cache cases: BF16/FP8 storage across ragged prefill,
+decode, multi-token verification, C64 and 128K contexts. The portable index
+kernels convert loaded FP8 keys to the BF16 query dtype before the dot product.
+The existing BF16 storage path retains the same arithmetic. Tests verify cache
+write bytes, causal block selection against FP32 reference scores, paged address
+mapping, and changed-input graph replay without new Triton specialization.
+
+This probe does not change the serving cache format. Selecting FP8 index storage
+in the runtime would require explicit configuration, cache-layout and transfer
+validation, release/resume coverage, retrieval checks and full model accuracy.
+Unit-scale FP8 may change selected attention blocks even when every stored value
+is finite; kernel agreement with quantized keys is not an accuracy guarantee.
+
 This experiment selects `--kv-cache-dtype fp8_e4m3` for the target model.
 The MSA index-key cache and bundled block drafter retain BF16. The workflow
 name includes `FP8 KV`; archived server commands identify the actual setting.

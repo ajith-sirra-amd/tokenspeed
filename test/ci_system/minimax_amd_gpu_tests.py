@@ -294,6 +294,25 @@ def main() -> None:
         if args.phase == "conversion"
         else SUITES
     )
+    if args.phase == "kernels":
+        probe = "ops/test_msa_index_cache_fp8.py"
+        suites = [
+            (
+                f"index-cache-{dtype}-{case}",
+                [
+                    f"{probe}::test_index_cache_storage_scoring_and_graph[{dtype}-{case}]"
+                ],
+            )
+            for dtype in ("bf16", "fp8")
+            for case in (
+                "prefill",
+                "prefill_heads4",
+                "decode",
+                "verify_c64",
+                "verify_heads4",
+                "long_128k",
+            )
+        ]
     if args.phase in (
         "experts",
         "smoke",
