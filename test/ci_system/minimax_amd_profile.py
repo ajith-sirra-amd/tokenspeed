@@ -186,6 +186,78 @@ def summarize_kernels(
     }
 
 
+def summarize_forwards(
+    paths: list[Path], *, expected_ranks: int, expected_stages: tuple[str, ...]
+) -> dict:
+    """Retain scheduled batch metadata from CPU spans separately from GPU time."""
+    captures = {}
+    repaired_traces = {}
+    for path in paths:
+        match = re.search(r"-TP(\d+)-(EXTEND|DECODE)\.trace\.json\.gz$", path.name)
+        if match is None or (int(match[1]), match[2]) in captures:
+            raise ValueError(f"Unexpected or duplicate CPU trace: {path}")
+        events, repaired = read_trace(path)
+        if repaired:
+            repaired_traces[path.name] = repaired
+        forwards = []
+        for event in sorted(events, key=lambda e: e.get("ts", 0)):
+            name = event.get("name", "")
+            if not name.startswith("tokenspeed.forward.v1:") or event.get("ph") != "X":
+                continue
+            metadata = json.loads(name.removeprefix("tokenspeed.forward.v1:"))
+            request_ids = metadata["request_ids"]
+            num_extends = metadata["num_extends"]
+            if (
+                not isinstance(request_ids, list)
+                or not request_ids
+                or type(num_extends) is not int
+                or not 0 <= num_extends <= len(request_ids)
+            ):
+                raise ValueError(f"Invalid scheduled batch in {path}")
+            for field, size in (
+                ("input_lengths", len(request_ids)),
+                ("prefill_lengths", len(request_ids)),
+                ("extend_prefix_lens", num_extends),
+            ):
+                values = metadata[field]
+                if (
+                    not isinstance(values, list)
+                    or len(values) != size
+                    or any(type(value) is not int or value < 0 for value in values)
+                ):
+                    raise ValueError(f"Invalid {field} in {path}")
+            forwards.append(
+                {
+                    "timestamp_us": event["ts"],
+                    "scheduled_requests": len(request_ids),
+                    **metadata,
+                }
+            )
+        modes = ("EXTEND", "MIXED") if match[2] == "EXTEND" else ("DECODE",)
+        if not any(forward["mode"] in modes for forward in forwards):
+            raise ValueError(f"No {match[2]} forward annotations in {path}")
+        captures[(int(match[1]), match[2])] = forwards
+    expected = {
+        (rank, stage) for rank in range(expected_ranks) for stage in expected_stages
+    }
+    if set(captures) != expected:
+        raise ValueError(
+            f"Expected CPU ranks and stages {sorted(expected)}, got {sorted(captures)}"
+        )
+    return {
+        "scope": (
+            "CPU annotations describe scheduled requests and input lengths. "
+            "They do not record graph padding, device sequence lengths or kernel "
+            "launch grids. CPU spans do not contribute to GPU kernel timings."
+        ),
+        "repaired_annotation_counts": repaired_traces,
+        "captures": [
+            {"rank": rank, "stage": stage, "forwards": forwards}
+            for (rank, stage), forwards in sorted(captures.items())
+        ],
+    }
+
+
 def profile_server(
     base: str, output: Path, model_path: Path, *, hardware: str, tp: int
 ) -> None:
@@ -208,7 +280,7 @@ def profile_server(
         "concurrency": 64,
         "input_tokens": input_tokens,
         "shared_prefix_tokens": prefix_tokens,
-        "profiler": "proton",
+        "profiler": "proton+cpu",
         "profile_output_tokens": profile_output_tokens,
         "scope": "12 prefill and 12 decode forwards reading a 128K shared prefix; long-context kernel diagnostic, not benchmark throughput.",
     }
@@ -253,7 +325,7 @@ def profile_server(
     trace_dir = output / "traces"
     capture = {
         "output_dir": str(trace_dir),
-        "activities": ["PROTON"],
+        "activities": ["CPU", "PROTON"],
         "num_steps": 12,
         "profile_by_stage": True,
         "with_stack": False,
@@ -265,6 +337,12 @@ def profile_server(
     check_profile_started(response)
     results = workload(profile_output_tokens)
     (output / "profile-requests.json").write_text(json.dumps(results, indent=2))
+    forwards = summarize_forwards(
+        sorted(trace_dir.glob("*.trace.json.gz")),
+        expected_ranks=tp,
+        expected_stages=("EXTEND", "DECODE"),
+    )
+    (output / "forward-summary.json").write_text(json.dumps(forwards, indent=2))
     paths = sorted(trace_dir.glob("*.proton.chrome_trace"))
     summary = summarize_kernels(
         paths, expected_ranks=tp, expected_stages=("EXTEND", "DECODE")
