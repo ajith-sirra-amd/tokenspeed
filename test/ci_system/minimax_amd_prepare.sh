@@ -212,6 +212,8 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
             /runner-env/agentx/client/bin/agentx profile --help > /results/client-help.txt
             HF_HOME=/runner-env/agentx/hf HF_HUB_CACHE=/runner-env/agentx/hf/hub \
                 HF_DATASETS_CACHE=/runner-env/agentx/hf/datasets \
+                AIPERF_DATASET_MMAP_CACHE_DIR=/runner-env/agentx/dataset-mmap \
+                AIPERF_DATASET_MMAP_BASE_PATH=/runner-env/agentx/mmap \
                 timeout 2400 /runner-env/agentx/client/bin/python -m test.ci_system.minimax_amd_agentx --prepare --output /results
         fi
         if [[ "$BRINGUP_PHASE" == accuracy ]]; then
