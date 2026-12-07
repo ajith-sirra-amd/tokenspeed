@@ -285,7 +285,10 @@ def test_cpu_annotations_preserve_real_scheduled_batches_and_exclude_other_spans
         ),
     ]
     summary = summarize_forwards(
-        paths, expected_ranks=1, expected_stages=("EXTEND", "DECODE")
+        paths,
+        expected_forwards=1,
+        expected_ranks=1,
+        expected_stages=("EXTEND", "DECODE"),
     )
     decode, prefill = summary["captures"]
     assert len(decode["forwards"]) == len(prefill["forwards"]) == 1
@@ -302,7 +305,9 @@ def test_forward_capture_rejects_missing_rank_duplicate_and_missing_annotations(
 ):
     path = cpu_stage_trace(tmp_path, "DECODE", [event("aten::mm", "cpu_op", 500)])
     with pytest.raises(ValueError, match="No DECODE forward annotations"):
-        summarize_forwards([path], expected_ranks=1, expected_stages=("DECODE",))
+        summarize_forwards(
+            [path], expected_forwards=1, expected_ranks=1, expected_stages=("DECODE",)
+        )
     path = cpu_stage_trace(
         tmp_path,
         "DECODE",
@@ -313,9 +318,16 @@ def test_forward_capture_rejects_missing_rank_duplicate_and_missing_annotations(
         ],
     )
     with pytest.raises(ValueError, match="Expected CPU ranks"):
-        summarize_forwards([path], expected_ranks=2, expected_stages=("DECODE",))
+        summarize_forwards(
+            [path], expected_forwards=1, expected_ranks=2, expected_stages=("DECODE",)
+        )
     with pytest.raises(ValueError, match="duplicate CPU trace"):
-        summarize_forwards([path, path], expected_ranks=1, expected_stages=("DECODE",))
+        summarize_forwards(
+            [path, path],
+            expected_forwards=1,
+            expected_ranks=1,
+            expected_stages=("DECODE",),
+        )
 
 
 def test_forward_capture_rejects_inconsistent_batch_vectors(tmp_path):
@@ -329,7 +341,9 @@ def test_forward_capture_rejects_inconsistent_batch_vectors(tmp_path):
         ],
     )
     with pytest.raises(ValueError, match="Invalid extend_prefix_lens"):
-        summarize_forwards([path], expected_ranks=1, expected_stages=("EXTEND",))
+        summarize_forwards(
+            [path], expected_forwards=1, expected_ranks=1, expected_stages=("EXTEND",)
+        )
 
 
 def test_prefill_capture_preserves_mixed_prefill_decode_batches(tmp_path):
@@ -345,8 +359,52 @@ def test_prefill_capture_preserves_mixed_prefill_decode_batches(tmp_path):
             )
         ],
     )
-    summary = summarize_forwards([path], expected_ranks=1, expected_stages=("EXTEND",))
+    summary = summarize_forwards(
+        [path], expected_forwards=1, expected_ranks=1, expected_stages=("EXTEND",)
+    )
     batch = summary["captures"][0]["forwards"][0]
     assert batch["mode"] == "MIXED"
     assert batch["scheduled_requests"] == 2
     assert batch["num_extends"] == 1
+
+
+@pytest.mark.parametrize("stage", ["EXTEND", "DECODE"])
+def test_stage_capture_rejects_interleaved_forward_modes(tmp_path, stage):
+    path = cpu_stage_trace(
+        tmp_path,
+        stage,
+        [
+            forward_event(
+                mode="EXTEND",
+                num_extends=1,
+                input_lengths=[1024],
+                prefix_lengths=[131072],
+            ),
+            forward_event(
+                mode="DECODE",
+                num_extends=0,
+                input_lengths=[4],
+                prefix_lengths=[],
+            ),
+        ],
+    )
+    with pytest.raises(ValueError, match="Interleaved forward modes"):
+        summarize_forwards(
+            [path], expected_forwards=1, expected_ranks=1, expected_stages=(stage,)
+        )
+
+
+def test_stage_capture_rejects_truncated_window(tmp_path):
+    path = cpu_stage_trace(
+        tmp_path,
+        "DECODE",
+        [
+            forward_event(
+                mode="DECODE", num_extends=0, input_lengths=[4], prefix_lengths=[]
+            )
+        ],
+    )
+    with pytest.raises(ValueError, match="Expected 12 forwards"):
+        summarize_forwards(
+            [path], expected_ranks=1, expected_stages=("DECODE",), expected_forwards=12
+        )

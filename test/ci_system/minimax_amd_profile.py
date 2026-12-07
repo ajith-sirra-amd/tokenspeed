@@ -187,7 +187,11 @@ def summarize_kernels(
 
 
 def summarize_forwards(
-    paths: list[Path], *, expected_ranks: int, expected_stages: tuple[str, ...]
+    paths: list[Path],
+    *,
+    expected_ranks: int,
+    expected_stages: tuple[str, ...],
+    expected_forwards: int,
 ) -> dict:
     """Retain scheduled batch metadata from CPU spans separately from GPU time."""
     captures = {}
@@ -236,6 +240,12 @@ def summarize_forwards(
         modes = ("EXTEND", "MIXED") if match[2] == "EXTEND" else ("DECODE",)
         if not any(forward["mode"] in modes for forward in forwards):
             raise ValueError(f"No {match[2]} forward annotations in {path}")
+        if any(forward["mode"] not in modes for forward in forwards):
+            raise ValueError(f"Interleaved forward modes in {path}; stage is not pure")
+        if len(forwards) != expected_forwards:
+            raise ValueError(
+                f"Expected {expected_forwards} forwards in {path}, got {len(forwards)}"
+            )
         captures[(int(match[1]), match[2])] = forwards
     expected = {
         (rank, stage) for rank in range(expected_ranks) for stage in expected_stages
@@ -341,6 +351,7 @@ def profile_server(
         sorted(trace_dir.glob("*.trace.json.gz")),
         expected_ranks=tp,
         expected_stages=("EXTEND", "DECODE"),
+        expected_forwards=capture["num_steps"],
     )
     (output / "forward-summary.json").write_text(json.dumps(forwards, indent=2))
     paths = sorted(trace_dir.glob("*.proton.chrome_trace"))

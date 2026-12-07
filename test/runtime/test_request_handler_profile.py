@@ -835,6 +835,57 @@ class TestRequestHandlerExpertLoadProfile:
         )
         assert (self.device.reset_expert_load.call_count) == (2)
 
+    def test_late_prefill_does_not_stop_or_rename_decode(self):
+        assert self.handler.profile(
+            self._start(profile_by_stage=True, num_steps=2)
+        ).success
+        for mode in (
+            ForwardMode.EXTEND,
+            ForwardMode.EXTEND,
+            ForwardMode.EXTEND,
+            ForwardMode.DECODE,
+            ForwardMode.EXTEND,
+        ):
+            self.handler.note_forward(mode)
+        assert self.handler.profile_in_progress
+        assert self.handler.profiler_stage == ForwardMode.DECODE
+        self.handler.note_forward(ForwardMode.DECODE)
+        self.handler.note_forward(ForwardMode.DECODE)
+        assert not self.handler.profile_in_progress
+        dumped = [call.args[0] for call in self.device.dump_expert_load.call_args_list]
+        assert dumped == [
+            f"{self.output_dir}/load-TP2-EXTEND.expert-load.pt",
+            f"{self.output_dir}/load-TP2-DECODE.expert-load.pt",
+        ]
+
+    def test_decode_first_and_manual_stop_keep_capture_names(self):
+        assert self.handler.profile(
+            self._start(profile_by_stage=True, num_steps=3)
+        ).success
+        self.handler.note_forward(ForwardMode.DECODE)
+        self.handler.note_forward(ForwardMode.EXTEND)
+        assert self.handler.profile_in_progress
+        assert self.handler.profiler_stage == ForwardMode.EXTEND
+        assert self.handler.profile(
+            ProfileReq(type=ProfileReqType.STOP_PROFILE)
+        ).success
+        dumped = [call.args[0] for call in self.device.dump_expert_load.call_args_list]
+        assert dumped == [
+            f"{self.output_dir}/load-TP2-DECODE.expert-load.pt",
+            f"{self.output_dir}/load-TP2-EXTEND.expert-load.pt",
+        ]
+
+    def test_mixed_prefill_uses_extend_name_and_nested_start_is_rejected(self):
+        assert self.handler.profile(
+            self._start(profile_by_stage=True, num_steps=1)
+        ).success
+        self.handler.note_forward(ForwardMode.MIXED)
+        assert not self.handler.start_profile(ForwardMode.DECODE).success
+        assert self.handler.profiler_stage == ForwardMode.EXTEND
+        self.handler.note_forward(ForwardMode.MIXED)
+        dumped = [call.args[0] for call in self.device.dump_expert_load.call_args_list]
+        assert dumped == [f"{self.output_dir}/load-TP2-EXTEND.expert-load.pt"]
+
     def test_init_refuses_without_recording_or_device(self):
         with mock.patch.object(
             profiler_mod, "expert_load_recording_enabled", return_value=False

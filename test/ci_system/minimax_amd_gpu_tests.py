@@ -336,6 +336,10 @@ def main() -> None:
     ):
         model_suites = [
             (
+                "runtime-profiler",
+                [str(Path("test/runtime/test_request_handler_profile.py").resolve())],
+            ),
+            (
                 "runtime-model",
                 [str(Path("test/runtime/models/test_minimax_m3.py").resolve())],
             ),

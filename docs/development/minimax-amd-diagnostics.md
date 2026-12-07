@@ -1,5 +1,14 @@
 # MiniMax AMD execution diagnostics
 
+Stage-profile filenames belong to the active capture. An interleaved batch
+cannot rename or stop the other stage's window, and an explicit stop preserves
+the stage name. Starting the other stage first finalizes the active window.
+This prevents CPU traces from overwriting earlier files; it does not guarantee
+phase-pure GPU intervals. The hook counts committed forwards, after execution,
+and the next launched batch may differ. The diagnostic rejects CPU captures
+containing another forward mode; interrupted windows must not be presented as
+a matched stage comparison. Original traces are retained on failure.
+
 The `minimax-amd-decode-combined` experiment combines the selected gfx950
 MXFP8 decode GEMM tiles with visible-block partitioning in the MSA decode
 scorer. Both production kernels and their direct regression tests are copied
