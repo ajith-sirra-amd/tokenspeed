@@ -126,22 +126,30 @@ def _prefill_block_score_kernel(
     dims = tl.arange(0, head_dim)
     key_offsets = tl.arange(0, BLOCK_K)
 
+    visible_end = tl.minimum(seq_len, prefix_len + (query_tile + 1) * BLOCK_Q)
+    visible_blocks = tl.cdiv(visible_end, BLOCK_K)
+    blocks_per_partition = tl.cdiv(visible_blocks, tl.num_programs(2))
+    block_start = tl.program_id(2) * blocks_per_partition
+    block_end = tl.minimum(block_start + blocks_per_partition, visible_blocks)
+    if block_start >= block_end:
+        return
+
+    query_ids = (query_start + query_offsets).to(tl.int64)
     query = tl.load(
         index_q
-        + (query_start + query_offsets[:, None]) * stride_q_n
+        + query_ids[:, None] * stride_q_n
         + head * stride_q_h
         + dims[None, :] * stride_q_d,
         mask=query_mask[:, None],
         other=0.0,
     )
-    block_table_row = block_table + request * stride_bt_b
-    visible_end = tl.minimum(
-        seq_len,
-        prefix_len + (query_tile + 1) * BLOCK_Q,
-    )
+    block_table_row = block_table + request.to(tl.int64) * stride_bt_b
 
-    for key_start in tl.range(0, visible_end, BLOCK_K):
-        block = key_start // BLOCK_K
+    # Each partition owns disjoint score columns; no partial reductions or
+    # atomic writes are needed. The ordinary two-dimensional launch still
+    # uses one partition. Extra partitions are currently an isolated probe.
+    for block in tl.range(block_start, block_end):
+        key_start = block * BLOCK_K
         page = tl.load(block_table_row + block).to(tl.int64)
         key_positions = key_start + key_offsets
         key = tl.load(
@@ -166,10 +174,7 @@ def _prefill_block_score_kernel(
             block_scores,
         )
         tl.store(
-            scores
-            + (query_start + query_offsets) * stride_s_n
-            + head * stride_s_h
-            + block * stride_s_b,
+            scores + query_ids * stride_s_n + head * stride_s_h + block * stride_s_b,
             block_scores,
             mask=query_mask,
         )

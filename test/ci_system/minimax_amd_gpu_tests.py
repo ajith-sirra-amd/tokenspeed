@@ -294,6 +294,27 @@ def main() -> None:
         if args.phase == "conversion"
         else SUITES
     )
+    if args.phase == "kernels":
+        probe = "amd/gfx950/ops/test_minimax_prefill_partition.py"
+        suites = [
+            (
+                f"prefill-partition-{case}",
+                [
+                    f"{probe}::test_prefill_partition_scores_graph_and_timing[{case}]",
+                    "-s",
+                ],
+            )
+            for case in (
+                "tiny",
+                "far_page",
+                "ragged",
+                "cold_2048",
+                "heads4_128k",
+                "long_128k",
+                "long_512k",
+                "ragged_c64",
+            )
+        ]
     if args.phase in (
         "experts",
         "smoke",

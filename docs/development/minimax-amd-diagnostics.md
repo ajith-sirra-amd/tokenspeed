@@ -48,6 +48,22 @@ It checks graph outputs numerically before capture. Device events from the
 Torch event API can include GPU annotations; count only trace events with
 `cat=kernel` when reporting the number of GPU kernels.
 
+The experimental `kernels` phase on the prefill-partition branch checks the
+MiniMax BF16 index scorer with 1, 2, 4, 16 and 64 key-block partitions. Serving
+continues to launch one partition. The probe requires exact score and selected
+block agreement, an independent FP32 oracle, changing query/page/length inputs
+under graph replay, and no new specialization when the partition count changes.
+It covers ragged/empty requests, one/four heads, 128K/512K histories and a cache
+page address beyond the int32 element range. Long-history cases also rotate over
+at least 512 MiB of cache addresses for interleaved isolated timings. These
+measurements are diagnostics and do not establish serving throughput.
+
+Context partitioning is established work. Related AITER operators include
+[#5788](https://github.com/ROCm/aiter/pull/5788) (decode) and
+[#8595](https://github.com/ROCm/aiter/pull/8595) (FP8 prefill with fused partial
+top-k). This probe preserves the selected TokenSpeed path's BF16 arithmetic and
+separate top-k selection; it does not import either implementation.
+
 The `long_context` phase checks synthetic passkey retrieval at 32K, 128K and
 256K input tokens, with the key near the start, middle and end. A repeated
 256K prompt must also reuse at least 90% of its prefix. The server advertises

@@ -1,0 +1,276 @@
+# Copyright (c) 2026 LightSeek Foundation
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+"""Score-preserving prefill partition probe; serving still uses one partition."""
+
+import json
+import math
+import random
+import statistics
+from dataclasses import dataclass
+
+import pytest
+import torch
+from tokenspeed_kernel.ops.attention.dsa.triton import _topk_with_padding
+from tokenspeed_kernel.ops.attention.msa._triton.indexer import (
+    _prefill_block_score_kernel,
+)
+from utils import assert_no_triton_compile, is_cdna4
+
+pytestmark = pytest.mark.skipif(not is_cdna4(), reason="gfx950 probe")
+CASES = {
+    "tiny": (1, [0], [1]),
+    "far_page": (1, [0], [1]),
+    "ragged": (1, [0, 2173, 8197], [0, 65, 129]),
+    "cold_2048": (1, [0], [2048]),
+    "heads4_128k": (4, [131072], [1024]),
+    "long_128k": (1, [131072], [1024]),
+    "long_512k": (1, [524157], [513]),
+    "ragged_c64": (
+        1,
+        [8191 + 31 * i for i in range(64)],
+        [1 + i % 16 for i in range(64)],
+    ),
+}
+PARTITIONS = (1, 2, 4, 16, 64)
+
+
+@dataclass
+class Inputs:
+    query: torch.Tensor
+    cache: torch.Tensor
+    table: torch.Tensor
+    cumulative: torch.Tensor
+    lengths: torch.Tensor
+    prefixes: torch.Tensor
+    query_lengths: list[int]
+    prefix_lengths: list[int]
+
+    def launch(self, scores, partitions, *, cache):
+        scores.fill_(-torch.inf)
+        self.score(scores, partitions, cache=cache)
+
+    def score(self, scores, partitions, *, cache):
+        heads = self.query.shape[1]
+        grid = (
+            math.ceil(max(self.query_lengths) / 64),
+            len(self.query_lengths) * heads,
+        )
+        if partitions != 1:
+            grid += (partitions,)
+        _prefill_block_score_kernel[grid](
+            self.query,
+            cache,
+            scores,
+            self.table,
+            self.cumulative,
+            self.lengths,
+            self.prefixes,
+            heads,
+            128**-0.5,
+            init_blocks=1,
+            local_blocks=2,
+            stride_q_n=self.query.stride(0),
+            stride_q_h=self.query.stride(1),
+            stride_q_d=self.query.stride(2),
+            stride_k_page=cache.stride(0),
+            stride_k_pos=cache.stride(1),
+            stride_k_d=cache.stride(2),
+            stride_s_n=scores.stride(0),
+            stride_s_h=scores.stride(1),
+            stride_s_b=scores.stride(2),
+            stride_bt_b=self.table.stride(0),
+            head_dim=128,
+            BLOCK_Q=64,
+            BLOCK_K=128,
+            num_warps=8,
+            num_stages=2,
+        )
+
+
+def make_inputs(name):
+    heads, prefixes, lengths = CASES[name]
+    blocks = [math.ceil((p + n) / 128) for p, n in zip(prefixes, lengths, strict=True)]
+    pages = 1 + sum(blocks)
+    mapping = torch.randperm(pages - 1, device="cuda", dtype=torch.int32) + 1
+    table = torch.zeros(len(lengths), max(blocks), device="cuda", dtype=torch.int32)
+    cursor = 0
+    for row, count in enumerate(blocks):
+        table[row, :count] = mapping[cursor : cursor + count]
+        cursor += count
+    cumulative = [0]
+    for count in lengths:
+        cumulative.append(cumulative[-1] + count)
+    if name == "far_page":
+        # Touch only two pages while the addressed element offset exceeds
+        # int32. Allocation is about 4 GiB, without filling the intervening gap.
+        cache = torch.empty_strided(
+            (2, 128, 128), (2**31 + 16384, 128, 1), device="cuda", dtype=torch.bfloat16
+        )
+        cache[1].normal_()
+    else:
+        cache = torch.randn(pages, 128, 128, device="cuda", dtype=torch.bfloat16)
+    cache[0].fill_(torch.nan)  # Reading a padded page must not produce a valid score.
+    return Inputs(
+        torch.randn(sum(lengths), heads, 128, device="cuda", dtype=torch.bfloat16),
+        cache,
+        table,
+        torch.tensor(cumulative, device="cuda", dtype=torch.int32),
+        torch.tensor(
+            [p + n for p, n in zip(prefixes, lengths, strict=True)],
+            device="cuda",
+            dtype=torch.int32,
+        ),
+        torch.tensor(prefixes, device="cuda", dtype=torch.int32),
+        lengths.copy(),
+        prefixes.copy(),
+    )
+
+
+def check_oracle(case, scores):
+    offset = 0
+    for request, (prefix, count) in enumerate(
+        zip(case.prefix_lengths, case.query_lengths, strict=True)
+    ):
+        if count == 0:
+            continue
+        for row in sorted({0, count // 2, count - 1}):
+            position = prefix + row
+            width = math.ceil((position + 1) / 128)
+            physical = case.table[request, :width].long()
+            keys = case.cache[physical].float().reshape(-1, 128)
+            logits = case.query[offset + row].float() @ keys.T * (128**-0.5)
+            logits[:, position + 1 :] = -torch.inf
+            expected = logits.reshape(case.query.shape[1], width, 128).amax(-1)
+            expected[:, 0] = torch.inf
+            expected[:, max(0, width - 2) :] = torch.inf
+            torch.testing.assert_close(
+                scores[offset + row, :, :width], expected, rtol=2e-5, atol=2e-5
+            )
+            assert torch.isneginf(scores[offset + row, :, width:]).all()
+        offset += count
+
+
+def measure(case, scores):
+    # Rotate over more than the cache capacity rather than repeatedly scoring
+    # the same resident prefix. These are isolated MI350X diagnostics, not TPS.
+    count = math.ceil(512 * 1024**2 / (case.cache.numel() * case.cache.element_size()))
+    caches = [case.cache.clone() for _ in range(count)]
+    graphs = {}
+    for partitions in PARTITIONS:
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            for cache in caches:
+                case.score(scores, partitions, cache=cache)
+        graphs[partitions] = graph
+        graph.replay()
+    torch.cuda.synchronize()
+    samples = {partitions: [] for partitions in PARTITIONS}
+    rng = random.Random(9821)
+    for _ in range(6):
+        order = list(PARTITIONS)
+        rng.shuffle(order)
+        for partitions in order:
+            begin, end = (torch.cuda.Event(enable_timing=True) for _ in range(2))
+            begin.record()
+            graphs[partitions].replay()
+            end.record()
+            end.synchronize()
+            samples[partitions].append(begin.elapsed_time(end) * 1000 / count)
+    return {
+        "scope": "Isolated score kernel, rotating cache addresses, interleaved graph timing; not serving throughput",
+        "rotation_bytes": count * case.cache.numel() * case.cache.element_size(),
+        "samples_us": samples,
+        "median_us": {key: statistics.median(value) for key, value in samples.items()},
+    }
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_prefill_partition_scores_graph_and_timing(name):
+    torch.manual_seed(938)
+    old_tf32 = torch.backends.cuda.matmul.allow_tf32
+    torch.backends.cuda.matmul.allow_tf32 = False
+    try:
+        case = make_inputs(name)
+        shape = (*case.query.shape[:2], case.table.shape[1])
+        baseline = torch.empty(shape, device="cuda", dtype=torch.float32)
+        actual = torch.empty_like(baseline)
+        case.launch(baseline, 1, cache=case.cache)
+        check_oracle(case, baseline)
+        with assert_no_triton_compile(_prefill_block_score_kernel):
+            for partitions in PARTITIONS:
+                case.launch(actual, partitions, cache=case.cache)
+                torch.testing.assert_close(actual, baseline, rtol=0, atol=0)
+        selected = _topk_with_padding(
+            baseline.flatten(0, 1), 16, seq_lens=None, enable_pdl=False
+        )
+        candidate = _topk_with_padding(
+            actual.flatten(0, 1), 16, seq_lens=None, enable_pdl=False
+        )
+        torch.testing.assert_close(candidate, selected, rtol=0, atol=0)
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            case.launch(actual, 16, cache=case.cache)
+        original_prefixes = case.prefix_lengths.copy()
+        original_table = case.table.clone()
+        with assert_no_triton_compile(_prefill_block_score_kernel):
+            for shrink in (129, 17, 0):
+                case.query.normal_()
+                case.prefix_lengths = [
+                    max(0, prefix - shrink) for prefix in original_prefixes
+                ]
+                case.prefixes.copy_(
+                    torch.tensor(case.prefix_lengths, device="cuda", dtype=torch.int32)
+                )
+                case.lengths.copy_(
+                    case.prefixes
+                    + torch.tensor(case.query_lengths, device="cuda", dtype=torch.int32)
+                )
+                case.table.copy_(
+                    torch.where(
+                        original_table > 0,
+                        (original_table - 1 + shrink) % (case.cache.shape[0] - 1) + 1,
+                        0,
+                    )
+                )
+                graph.replay()
+                case.launch(baseline, 1, cache=case.cache)
+                torch.testing.assert_close(actual, baseline, rtol=0, atol=0)
+                check_oracle(case, actual)
+        timing = (
+            measure(case, actual)
+            if name in ("heads4_128k", "long_128k", "long_512k")
+            else None
+        )
+        print(
+            "PREFILL_PARTITION "
+            + json.dumps(
+                {
+                    "case": name,
+                    "passed": True,
+                    "partitions": PARTITIONS,
+                    "graph_replays": 3,
+                    "timing": timing,
+                }
+            ),
+            flush=True,
+        )
+    finally:
+        torch.backends.cuda.matmul.allow_tf32 = old_tf32
