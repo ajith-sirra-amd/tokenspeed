@@ -28,6 +28,43 @@ stage=${2:?Pass setup or tests}
 [[ "$stage" == setup || "$stage" == tests ]]
 result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID"
 mkdir -p "$result_dir"
+if [[ "$phase" == paths && "$stage" == setup ]]; then
+    # Retain the failed profiler diagnostics whose artifact upload hit DNS
+    # failure; no GPU work or test retry is needed to recover these files.
+    python3 - "$RUNNER_WORKSPACE/.minimax-results/47915668565" "$result_dir" <<'PY'
+import hashlib
+import json
+import shutil
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+source, output = map(Path, sys.argv[1:])
+expected_sha = "a6d8842fbfada275894d9a7b47d811d92b39f09b"
+admission = json.loads((source / "host-gpu-admission.json").read_text())
+assert admission["source_sha"] == expected_sha and admission["passed"]
+destination = output / "recovered-profiler-47915668565"
+destination.mkdir()
+manifest = {}
+for name in ("host-gpu-admission.json", "kernel-results.json", "runtime-profiler.log", "runtime-profiler.xml"):
+    path = source / name
+    shutil.copyfile(path, destination / name)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    assert hashlib.sha256((destination / name).read_bytes()).hexdigest() == digest
+    manifest[name] = digest
+failures = [
+    {"test": case.attrib["name"], "message": failure.attrib.get("message", ""),
+     "traceback": failure.text}
+    for case in ET.parse(source / "runtime-profiler.xml").iter("testcase")
+    for failure in case.findall("failure")
+]
+report = {"source_run": 47915668565, "source_sha": expected_sha,
+          "files": manifest, "failures": failures}
+(output / "recovered-profiler-report.json").write_text(json.dumps(report, indent=2) + "\n")
+for failure in failures:
+    print(json.dumps({"recovered_profiler_failure": failure}), flush=True)
+PY
+fi
 image=${MINIMAX_IMAGE:-lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950}
 {
     printf 'Resolving selected image: %s\n' "$image"

@@ -19,6 +19,11 @@ replays with changed queries and keys. Direct indexer arithmetic tests alone
 do not validate this dispatch boundary. Queries and projected index keys stay
 BF16, and both main-KV planes use the same storage dtype.
 
+This diagnostic branch also preserves the retained profiler-test reports from
+an earlier failed artifact upload during path-check setup. Source admission
+and per-file SHA256 digests establish provenance; recovery does not rerun or
+change those tests. New serving evidence remains separate from recovered logs.
+
 The cache-plan fixtures initialize the real single-worker mapping before
 building attention configuration, as serving does. The non-MSA rejection
 fixture has a matching context limit so it reaches dtype validation. GPU
