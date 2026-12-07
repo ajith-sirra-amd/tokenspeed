@@ -1,6 +1,6 @@
 # MiniMax on AMD: validation and reproduction
 
-This is the evidence and reproduction companion to the
+This is the practical companion to the
 [execution guide](minimax-amd-execution-guide.md) and
 [vLLM versus TokenSpeed comparison](minimax-vllm-vs-tokenspeed.md).
 Read the execution guide first, the comparison second, and this record when
@@ -10,7 +10,22 @@ The documentation records an audit performed on December 7, 2026. It is a
 snapshot of pinned implementations and completed runs, not a live CI dashboard.
 The documentation branch does not enable additional runtime features.
 
+Think of this file as the restaurant's recipe card and inspection record.
+The learning guide explains how the kitchen works; this file records which
+version was inspected, what passed, and how to reproduce its settings.
+
+- Start with [completed validation](#completed-validation) to see what works.
+- Use the [TS command](#validated-ts-command) or [SA command](#exact-sa-reference-command)
+  when reproducing a setup.
+- Read [clients and measurement](#clients-and-measurement) before comparing numbers.
+
 ## Source revisions
+
+These long identifiers are version fingerprints, like the edition number of a
+textbook. They make a result reproducible. You can skip them on a first reading.
+
+<details>
+<summary>Exact versions and PR relationships</summary>
 
 | Item | Revision or reference |
 | --- | --- |
@@ -31,6 +46,8 @@ Use the [pinned model recipe](https://github.com/ajith-sirra-amd/tokenspeed/blob
 for installation and supported provider details. An unmodified older `main`
 checkout should not be assumed to contain these support changes.
 
+</details>
+
 ## What the AMD support adds
 
 - A registry-selected `aiter_mxfp8` expert provider restricted to AMD gfx950.
@@ -42,7 +59,8 @@ checkout should not be assumed to contain these support changes.
 - Numerical and serving validation for the supported path.
 
 MI350X and MI355X share gfx950, so this provider applies to both. The selected
-provider requires EP1; the validated parallelism here is TP4/TP8. Native AMD
+provider requires EP1, meaning experts are not distributed into separate expert
+groups. TP4/TP8 instead splits model calculations across four/eight GPUs. Native AMD
 FP4 expert execution, DSpark, multimodal inputs and long-context serving beyond
 the recorded checks are not established by these results.
 
@@ -65,6 +83,10 @@ mixed-length requests at C8/C64, context-limit rejection, disconnect retirement,
 subsequent generation and prefill graph replay. The repeated 8K prompt achieved
 98.4375% prefix reuse. Both runtime guards were `error`; all eight schedulers
 exited with code zero and container cleanup passed.
+
+These checks answer different questions: kernel tests check numerical pieces,
+serving tests check the request lifecycle, and GSM8K checks answers to a math
+reasoning dataset. Passing one does not replace the others.
 
 Mixed-length requests do not imply mixed prefill/decode batching: the resolved
 configuration had `enable_mixed_batch=False`. Likewise, successful text answers
@@ -111,6 +133,53 @@ engine vLLM. See the pinned
 and [runtime image recipe](https://github.com/ajith-sirra-amd/tokenspeed/blob/8cfed308eef2b7b738581156b32760a70c677221/test/ci_system/minimax_amd_runtime.Dockerfile)
 for dependency setup rather than assuming any ROCm environment is equivalent.
 
+## Exact SA reference command
+
+SA image:
+
+```text
+vllm/vllm-openai-rocm:minimax-m31-flash-75bc8cf1@sha256:f8e8ab239e5edb7c3070c5802fc7fc0cbb889513bf81183dfc98ce1c77e1dfe1
+```
+
+Performance-relevant environment from the reference job:
+
+```bash
+export DEBUG_HIP_DYNAMIC_QUEUES=0
+export DEBUG_HIP_IGNORE_STREAM_PRIORITY=0
+export VLLM_ROCM_USE_AITER=1
+export VLLM_ROCM_USE_AITER_MOE=1
+export VLLM_ROCM_USE_AITER_FUSION_SHARED_EXPERTS=0
+export VLLM_USE_BREAKABLE_CUDAGRAPH=1
+export VLLM_USE_V2_MODEL_RUNNER=1
+```
+
+The single-instance TP4 C64 server command, reformatted from the job log:
+
+```bash
+vllm serve amd/MiniMax-M3.1-Flash-Quark-MXFP4 \
+  --served-model-name amd/MiniMax-M3.1-Flash-Quark-MXFP4 \
+  --host 0.0.0.0 --port 8000 --device-ids 0,1,2,3 \
+  --tensor-parallel-size 4 --moe-backend aiter \
+  --kv-cache-dtype nvfp4 --block-size 128 \
+  --attention-config '{"indexer_kv_dtype":"nvfp4","indexer_decode_cp":true}' \
+  --compilation-config '{"max_cudagraph_capture_size":2048}' \
+  --enable-dbo --dbo-decode-token-threshold 32768 \
+  --dbo-prefill-token-threshold 16384 \
+  --max-model-len 1048576 --max-num-batched-tokens 32768 \
+  --max-num-seqs 128 --gpu-memory-utilization 0.9 \
+  --enable-prefix-caching --disable-hybrid-kv-cache-manager \
+  --kv-transfer-config '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use":1349000000000,"lazy_offload":false,"cpu_lru_eviction":true}}' \
+  --speculative-config '{"method":"dspark","num_speculative_tokens":3,"attention_backend":"TRITON_ATTN","kv_cache_dtype":"fp8","draft_sample_method":"probabilistic","rejection_sample_method":"synthetic","synthetic_acceptance_length":2.88}' \
+  --enable-batch-sharded-sampling --enable-prompt-tokens-details \
+  --enable-auto-tool-choice --tool-call-parser minimax_m3 \
+  --reasoning-parser minimax_m3 --renderer-num-workers 8 \
+  --language-model-only --disable-uvicorn-access-log --trust-remote-code
+```
+
+The image's logs confirm custom `amd_kernels` routes. The `aiter` backend flag
+alone does not describe every selected kernel. Likewise, NVFP4 cache storage
+does not imply that attention performs all arithmetic in FP4.
+
 ## Clients and measurement
 
 The throughput client is **`evalscope perf`**, pinned to EvalScope 1.15.1.
@@ -131,7 +200,7 @@ or 471.3044 per GPU. SA's TP4 C64 reference reports 3150.1185 total and
 weight/KV precision and speculative policies; it does not isolate engine speed.
 
 See the [full comparison](minimax-vllm-vs-tokenspeed.md#7-configuration-and-throughput-differences)
-and [exact SA server command](minimax-amd-execution-guide.md#exact-sa-reference-command).
+and [exact SA server command](#exact-sa-reference-command).
 SA's configured synthetic DSpark acceptance must not be presented as naturally
 measured acceptance or used to derive target-only TPS by simple division.
 
