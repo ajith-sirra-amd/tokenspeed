@@ -12,6 +12,14 @@ half the BF16 payload. Model accuracy, long-context retrieval and Host-cache
 reuse require separate qualification. Do not infer a throughput gain or a
 full-model FP8-index accuracy pass from the arithmetic probe.
 
+GSM8K task files are pinned by revision and SHA256. Preparation reuses verified
+original bytes from the runner environment cache before contacting the network;
+the per-run dataset revision edit is applied only to the result copy. Temporary
+DNS failures, connection errors, timeouts and selected retryable HTTP errors
+get at most three download attempts. Permanent errors and checksum mismatches
+fail immediately. This addresses observed task-download DNS failures before
+inference; it never retries model evaluation or changes the scoring contract.
+
 The manual MiniMax AMD validation workflow accepts `decoding=target` or
 `decoding=dspark`. DSpark uses the pinned checkpoint's `dspark/` directory,
 three draft tokens, and greedy target verification. The same serving harness
