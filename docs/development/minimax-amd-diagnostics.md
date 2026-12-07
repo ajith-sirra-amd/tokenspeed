@@ -56,6 +56,12 @@ Use `gemm_check` on MI350X, then `gemm_tune` on MI355X for performance decisions
 
 ### Million-token and Host L2 validation
 
+Kernel-IO validation first exercises explicit Triton byte-exact round trips,
+mixed field packing, changed-copy graph replay and compilation reuse across
+layers. Skipping either of the individual round-trip/packing/compilation suites
+fails validation. NVIDIA layer-ready flag tests are excluded on AMD; the AMD
+serving path uses events to signal completed layers.
+
 `agentic_paths` uses three different million-token archives with the passkey near
 10%, 50% and 90% of the input. Their early prefixes differ, so their combined
 cache footprint exceeds the 2,097,152-token device pool. Repeating the first

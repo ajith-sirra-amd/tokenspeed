@@ -341,6 +341,40 @@ def main() -> None:
             ),
         ]
         suites = model_suites if args.phase == "runtime" else suites + model_suites
+    if (
+        args.phase == "agentic_paths"
+        and os.environ["MINIMAX_HOST_CACHE_IO"] == "kernel"
+    ):
+        # Require the explicit Triton path: a successful DMA fallback does not
+        # validate the transport used by the kernel-IO serving experiment.
+        suites += [
+            (
+                "host-triton-round-trip",
+                [
+                    "ops/test_host_cache_transfer.py::test_round_trip_with_distinct_device_and_shared_host_packing[triton]"
+                ],
+            ),
+            (
+                "host-triton-packed-fields",
+                [
+                    "ops/test_host_cache_transfer.py::test_geometry_block_transfer_is_byte_exact_for_packed_multigroup_fields"
+                ],
+            ),
+            (
+                "host-triton-graph",
+                [
+                    "ops/test_host_cache_transfer_words.py",
+                    "-k",
+                    "mixed_field_alignment and not h2d-True",
+                ],
+            ),
+            (
+                "host-triton-compile-reuse",
+                [
+                    "ops/test_host_cache_transfer_words.py::test_each_layers_transfer_reuses_one_binary"
+                ],
+            ),
+        ]
     lanes = [suites[i :: len(eligible)] for i in range(len(eligible))]
     with ThreadPoolExecutor(max_workers=len(eligible)) as pool:
         futures = [
