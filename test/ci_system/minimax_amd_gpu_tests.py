@@ -281,6 +281,8 @@ def main() -> None:
                     args.phase,
                     "--execution-mode",
                     os.environ["MINIMAX_EXECUTION_MODE"],
+                    "--prefill-chunk-size",
+                    os.environ["MINIMAX_PREFILL_CHUNK_SIZE"],
                     "--tensor-parallel-size",
                     os.environ["MINIMAX_TP"],
                     "--benchmark-concurrencies",

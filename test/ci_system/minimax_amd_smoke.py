@@ -82,7 +82,7 @@ def check_chat_answer(response: dict, expected: str) -> str:
     return text
 
 
-def execution_args(mode: str) -> list[str]:
+def execution_args(mode: str, *, prefill_chunk_size: int) -> list[str]:
     """Select eager, decode-only, or prefill-and-decode graph execution."""
     if mode == "eager":
         return ["--enforce-eager"]
@@ -92,9 +92,9 @@ def execution_args(mode: str) -> list[str]:
             if mode == "decode_graph"
             else [
                 "--prefill-graph-max-tokens",
-                "512",
+                str(prefill_chunk_size),
                 "--prefill-graph-capture-token-sizes",
-                "512",
+                str(prefill_chunk_size),
             ]
         )
         return [
@@ -165,6 +165,7 @@ def run_smoke(
     validation: str,
     decoding: str,
     execution_mode: str,
+    prefill_chunk_size: int,
     benchmark_concurrencies: tuple[int, ...],
     tp: int,
 ) -> None:
@@ -205,8 +206,8 @@ def run_smoke(
         "--max-num-seqs",
         "64" if validation != "smoke" else "8",
         "--chunked-prefill-size",
-        "512",
-        *execution_args(execution_mode),
+        str(prefill_chunk_size),
+        *execution_args(execution_mode, prefill_chunk_size=prefill_chunk_size),
         *decoding_args(snapshot, decoding=decoding),
         "--allow-reload-forward",
         "--enable-nan-detection",
@@ -429,6 +430,9 @@ def main() -> None:
     parser.add_argument("--cache-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
+        "--prefill-chunk-size", type=int, choices=(512, 1024, 2048), required=True
+    )
+    parser.add_argument(
         "--tensor-parallel-size", type=int, choices=(4, 8), required=True
     )
     parser.add_argument(
@@ -453,6 +457,7 @@ def main() -> None:
         validation=args.validation,
         decoding=args.decoding,
         execution_mode=args.execution_mode,
+        prefill_chunk_size=args.prefill_chunk_size,
         benchmark_concurrencies=args.benchmark_concurrencies,
         tp=args.tensor_parallel_size,
     )

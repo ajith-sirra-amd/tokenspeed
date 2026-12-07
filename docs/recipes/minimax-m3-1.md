@@ -96,6 +96,13 @@ validation target uses the `mi350x-02` label and an HF cache rooted at
 `/data/hf_cache/hub`; pass the resolved `snapshots/<revision>` directory as
 `model_path` when selecting a cached checkpoint explicitly.
 
+The workflow's `prefill_chunk_size` input selects 512, 1024 or 2048 tokens.
+The default is 512. Full-graph runs capture that same size, so changing the
+chunk does not silently send the larger prefill through eager execution.
+Keep checkpoint, image, TP, concurrency and client workload fixed when
+comparing chunk sizes. This is scheduling/graph configuration tuning;
+correctness and throughput must be measured for each selected configuration.
+
 The validation workflow's `paths` task also enables the upstream model-CI
 checks for forward-path host synchronization and JIT specialization after
 startup. These checks must pass before claiming upstream CI compatibility.

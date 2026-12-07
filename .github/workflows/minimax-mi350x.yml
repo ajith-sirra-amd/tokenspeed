@@ -1,5 +1,5 @@
 name: MiniMax AMD validation
-run-name: MiniMax AMD ${{ inputs.decoding || 'target' }} | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | ${{ inputs.phase == 'benchmark' && format('TP{0} 8K-1K C{1} {2}', inputs.tp, inputs.benchmark_concurrencies, inputs.execution_mode) || format('TP{0} {1} {2}', inputs.tp, fromJSON('{"inventory":"GPU check","download":"Checkpoint download","prepare":"Setup","kernels":"Kernel tests","conversion":"Weight conversion","stack":"Stack check","experts":"Expert tests","runtime":"Runtime build","smoke":"Chat check","accuracy":"GSM8K full 1319","paths":"Path checks","profile":"Proton profile","profiler_probe":"Profiler probe"}')[inputs.phase || 'inventory'], inputs.execution_mode) }}
+run-name: MiniMax AMD ${{ inputs.decoding || 'target' }} | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | ${{ inputs.phase == 'benchmark' && format('TP{0} 8K-1K C{1} {2} PF{3}', inputs.tp, inputs.benchmark_concurrencies, inputs.execution_mode, inputs.prefill_chunk_size || '512') || format('TP{0} {1} {2} PF{3}', inputs.tp, fromJSON('{"inventory":"GPU check","download":"Checkpoint download","prepare":"Setup","kernels":"Kernel tests","conversion":"Weight conversion","stack":"Stack check","experts":"Expert tests","runtime":"Runtime build","smoke":"Chat check","accuracy":"GSM8K full 1319","paths":"Path checks","profile":"Proton profile","profiler_probe":"Profiler probe"}')[inputs.phase || 'inventory'], inputs.execution_mode, inputs.prefill_chunk_size || '512') }}
 
 on:
   workflow_dispatch:
@@ -32,7 +32,7 @@ on:
         default: lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950
         type: string
       execution_mode:
-        description: Server execution (full_graph also captures 512-token prefill)
+        description: Server execution (full_graph captures the selected prefill chunk)
         required: true
         default: eager
         type: choice
@@ -54,6 +54,12 @@ on:
         required: true
         default: '1,8,16,32,64'
         type: string
+      prefill_chunk_size:
+        description: Prefill chunk and matching prefill graph size in tokens
+        required: true
+        default: '512'
+        type: choice
+        options: ['512', '1024', '2048']
 
 permissions:
   contents: read
@@ -82,6 +88,7 @@ jobs:
       MINIMAX_TP: ${{ inputs.tp }}
       MINIMAX_DECODING: ${{ inputs.decoding }}
       MINIMAX_BENCHMARK_CONCURRENCIES: ${{ inputs.benchmark_concurrencies }}
+      MINIMAX_PREFILL_CHUNK_SIZE: ${{ inputs.prefill_chunk_size }}
     steps:
       - name: Verify the intended host runner
         id: verify_runner
@@ -130,7 +137,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: minimax-${{ inputs.runner_label || 'mi350x-02' }}-${{ inputs.phase }}-${{ github.run_id }}
-          path: ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}
+          path: ${{ github.workspace }}/../.minimax-results/${{ github.run_id }}
           if-no-files-found: error
           retention-days: 14
       - name: Preserve compact reports in logs if artifact storage is unavailable
@@ -234,7 +241,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: minimax-${{ inputs.runner_label }}-profiler-probe-${{ github.run_id }}
-          path: ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}
+          path: ${{ github.workspace }}/../.minimax-results/${{ github.run_id }}
           if-no-files-found: error
           retention-days: 7
 
@@ -274,6 +281,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: minimax-checkpoint-${{ github.run_id }}
-          path: ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}
+          path: ${{ github.workspace }}/../.minimax-results/${{ github.run_id }}
           if-no-files-found: warn
           retention-days: 14
