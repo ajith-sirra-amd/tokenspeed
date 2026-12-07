@@ -51,6 +51,14 @@ CASES = {
     ),
 }
 PARTITIONS = (1, 2, 4, 16, 64)
+TIMED_CASES = {
+    "cold_2048",
+    "ragged",
+    "ragged_c64",
+    "heads4_128k",
+    "long_128k",
+    "long_512k",
+}
 
 
 @dataclass
@@ -111,7 +119,12 @@ def make_inputs(name):
     blocks = [math.ceil((p + n) / 128) for p, n in zip(prefixes, lengths, strict=True)]
     pages = 1 + sum(blocks)
     mapping = torch.randperm(pages - 1, device="cuda", dtype=torch.int32) + 1
-    table = torch.zeros(len(lengths), max(blocks), device="cuda", dtype=torch.int32)
+    # A serving graph reserves its context capacity even for a short prompt.
+    # Padding with the poisoned page makes accidental future reads observable.
+    table_width = max(blocks)
+    if name in ("cold_2048", "ragged", "ragged_c64"):
+        table_width = max(table_width, 2049)
+    table = torch.zeros(len(lengths), table_width, device="cuda", dtype=torch.int32)
     cursor = 0
     for row, count in enumerate(blocks):
         table[row, :count] = mapping[cursor : cursor + count]
@@ -198,6 +211,10 @@ def measure(case, scores):
     return {
         "scope": "Isolated score kernel, rotating cache addresses, interleaved graph timing; not serving throughput",
         "rotation_bytes": count * case.cache.numel() * case.cache.element_size(),
+        "table_width": case.table.shape[1],
+        "query_lengths": case.query_lengths,
+        "prefix_lengths": case.prefix_lengths,
+        "selected_partitions": min(64, case.table.shape[1]),
         "samples_us": samples,
         "median_us": {key: statistics.median(value) for key, value in samples.items()},
     }
@@ -255,11 +272,7 @@ def test_prefill_partition_scores_graph_and_timing(name):
                 case.launch(baseline, 1, cache=case.cache)
                 torch.testing.assert_close(actual, baseline, rtol=0, atol=0)
                 check_oracle(case, actual)
-        timing = (
-            measure(case, actual)
-            if name in ("heads4_128k", "long_128k", "long_512k")
-            else None
-        )
+        timing = measure(case, actual) if name in TIMED_CASES else None
         print(
             "PREFILL_PARTITION "
             + json.dumps(

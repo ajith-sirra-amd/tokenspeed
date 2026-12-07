@@ -69,6 +69,16 @@ three graph replays with changing queries and new keys. The `paths` phase runs
 these alongside the BF16/FP8 sparse-attention reference tests before serving.
 Full GSM8K, retrieval, a fresh profile and end-to-end performance remain gates.
 
+The short-context timing experiment also measures cold 2K prefill, a ragged
+batch, and 64 short extensions over roughly 8K histories. These cases reserve
+2,049 page-table columns, as a graph with a long-context capacity would, while
+unused entries point at the poisoned padding page. It keeps exact score/top-k
+and graph checks, rotates at least 512 MiB, and records six interleaved timing
+samples for every partition count. The report includes real prefix/query
+lengths, table capacity and the selected production partition count. This checks
+for short-prompt regressions before choosing a broader launch policy; it does
+not change the serving kernel or claim end-to-end improvement.
+
 Context partitioning is established work. Related AITER operators include
 [#5788](https://github.com/ROCm/aiter/pull/5788) (decode) and
 [#8595](https://github.com/ROCm/aiter/pull/8595) (FP8 prefill with fused partial
