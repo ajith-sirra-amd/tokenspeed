@@ -32,6 +32,7 @@ from minimax_amd_profile import (
     check_profile_started,
     read_trace,
     runtime_inventory,
+    summarize_forwards,
     summarize_kernels,
 )
 
@@ -228,3 +229,124 @@ def test_runtime_inventory_keeps_only_profiler_settings():
         assert "excluded" not in json.dumps(record)
     finally:
         child.communicate(timeout=10)
+
+
+def forward_event(*, mode, num_extends, input_lengths, prefix_lengths):
+    metadata = {
+        "mode": mode,
+        "num_extends": num_extends,
+        "request_ids": [f"request-{i}" for i in range(len(input_lengths))],
+        "input_lengths": input_lengths,
+        "prefill_lengths": [132096] * len(input_lengths),
+        "extend_prefix_lens": prefix_lengths,
+    }
+    return {
+        **event(f"tokenspeed.forward.v1:{json.dumps(metadata)}", "user_annotation", 9),
+        "ts": 100,
+    }
+
+
+def cpu_stage_trace(root, stage, events):
+    path = trace(root, 0, events)
+    stage_path = root / f"minimax-TP0-{stage}.trace.json.gz"
+    path.rename(stage_path)
+    return stage_path
+
+
+def test_cpu_annotations_preserve_real_scheduled_batches_and_exclude_other_spans(
+    tmp_path,
+):
+    paths = [
+        cpu_stage_trace(
+            tmp_path,
+            "EXTEND",
+            [
+                forward_event(
+                    mode="EXTEND",
+                    num_extends=1,
+                    input_lengths=[1024],
+                    prefix_lengths=[131072],
+                )
+            ],
+        ),
+        cpu_stage_trace(
+            tmp_path,
+            "DECODE",
+            [
+                event("gemm", "kernel", 1000),
+                event("aten::empty", "cpu_op", 2000),
+                forward_event(
+                    mode="DECODE",
+                    num_extends=0,
+                    input_lengths=[1, 1],
+                    prefix_lengths=[],
+                ),
+            ],
+        ),
+    ]
+    summary = summarize_forwards(
+        paths, expected_ranks=1, expected_stages=("EXTEND", "DECODE")
+    )
+    decode, prefill = summary["captures"]
+    assert len(decode["forwards"]) == len(prefill["forwards"]) == 1
+    assert decode["forwards"][0]["scheduled_requests"] == 2
+    assert decode["forwards"][0]["input_lengths"] == [1, 1]
+    assert prefill["forwards"][0]["extend_prefix_lens"] == [131072]
+    # A CPU annotation can never satisfy the independent GPU evidence gate.
+    with pytest.raises(ValueError, match="No GPU kernel events"):
+        summarize_kernels([paths[0]], expected_ranks=1, expected_stages=("EXTEND",))
+
+
+def test_forward_capture_rejects_missing_rank_duplicate_and_missing_annotations(
+    tmp_path,
+):
+    path = cpu_stage_trace(tmp_path, "DECODE", [event("aten::mm", "cpu_op", 500)])
+    with pytest.raises(ValueError, match="No DECODE forward annotations"):
+        summarize_forwards([path], expected_ranks=1, expected_stages=("DECODE",))
+    path = cpu_stage_trace(
+        tmp_path,
+        "DECODE",
+        [
+            forward_event(
+                mode="DECODE", num_extends=0, input_lengths=[1], prefix_lengths=[]
+            )
+        ],
+    )
+    with pytest.raises(ValueError, match="Expected CPU ranks"):
+        summarize_forwards([path], expected_ranks=2, expected_stages=("DECODE",))
+    with pytest.raises(ValueError, match="duplicate CPU trace"):
+        summarize_forwards([path, path], expected_ranks=1, expected_stages=("DECODE",))
+
+
+def test_forward_capture_rejects_inconsistent_batch_vectors(tmp_path):
+    path = cpu_stage_trace(
+        tmp_path,
+        "EXTEND",
+        [
+            forward_event(
+                mode="EXTEND", num_extends=1, input_lengths=[1024], prefix_lengths=[]
+            )
+        ],
+    )
+    with pytest.raises(ValueError, match="Invalid extend_prefix_lens"):
+        summarize_forwards([path], expected_ranks=1, expected_stages=("EXTEND",))
+
+
+def test_prefill_capture_preserves_mixed_prefill_decode_batches(tmp_path):
+    path = cpu_stage_trace(
+        tmp_path,
+        "EXTEND",
+        [
+            forward_event(
+                mode="MIXED",
+                num_extends=1,
+                input_lengths=[1024, 1],
+                prefix_lengths=[131072],
+            )
+        ],
+    )
+    summary = summarize_forwards([path], expected_ranks=1, expected_stages=("EXTEND",))
+    batch = summary["captures"][0]["forwards"][0]
+    assert batch["mode"] == "MIXED"
+    assert batch["scheduled_requests"] == 2
+    assert batch["num_extends"] == 1

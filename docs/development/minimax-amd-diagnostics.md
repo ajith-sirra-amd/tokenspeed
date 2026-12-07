@@ -124,6 +124,19 @@ This isolates long-history attention/index computation from cold-prefix loading
 and Host transfers; it is not a replay throughput measurement. The ordinary
 8K/1K benchmark workload remains unchanged.
 
+The `minimax-amd-profile-metadata` diagnostic enables CPU capture alongside
+Proton using the existing runtime profiler. `forward-summary.json` retains the
+scheduled request count, input and prompt lengths, and prefill prefix lengths
+for each forward on every rank. Missing stage/rank annotations fail the
+diagnostic. GPU durations come exclusively from Proton kernel events; CPU
+spans are never counted as GPU work. Existing malformed Kineto annotation
+strings are repaired only in separate copies, preserving original evidence.
+These annotations do not include graph padding, current device sequence
+lengths or kernel launch grids. Equal scheduled batches alone therefore do
+not establish identical device shapes. CPU instrumentation adds overhead, so
+any timing comparison requires both branches to use the same instrumentation;
+the older Proton-only measurements remain a separate series.
+
 After million-token retrieval and Host L2 checks pass, `agentic` runs the stock
 `agentx-harness==1.0.14` executable at C64 with a 3,600-second measurement window.
 The public dataset alias is `semianalysis_cc_traces_weka_062126`. Preparation
