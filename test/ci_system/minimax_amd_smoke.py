@@ -82,8 +82,12 @@ def check_chat_answer(response: dict, expected: str) -> str:
     return text
 
 
-def execution_args(mode: str, *, prefill_chunk_size: int) -> list[str]:
+def execution_args(
+    mode: str, *, prefill_chunk_size: int, max_sequences: int
+) -> list[str]:
     """Select eager, decode-only, or prefill-and-decode graph execution."""
+    if max_sequences not in (64, 128):
+        raise ValueError("Validated graph capacities are 64 and 128 sequences")
     if mode == "eager":
         return ["--enforce-eager"]
     if mode in ("decode_graph", "full_graph"):
@@ -100,15 +104,13 @@ def execution_args(mode: str, *, prefill_chunk_size: int) -> list[str]:
         return [
             *prefill,
             "--max-cudagraph-capture-size",
-            "64",
+            str(max_sequences),
             "--cudagraph-capture-sizes",
-            "1",
-            "2",
-            "4",
-            "8",
-            "16",
-            "32",
-            "64",
+            *[
+                str(size)
+                for size in (1, 2, 4, 8, 16, 32, 64, 128)
+                if size <= max_sequences
+            ],
         ]
     raise ValueError(f"Unsupported execution mode: {mode}")
 
@@ -179,6 +181,8 @@ def run_smoke(
         snapshot, expected_revision=None if mounted_model else REVISION
     )
     (output / "smoke-checkpoint.json").write_text(json.dumps(checkpoint, indent=2))
+    agentic_validation = validation == "agentic_paths"
+    max_sequences = 128 if agentic_validation else 64
     context_limit = {
         "smoke": 4096,
         "accuracy": 20480,
@@ -186,6 +190,7 @@ def run_smoke(
         "paths": 10240,
         "profile": 10240,
         "long_context": 524288,
+        "agentic_paths": 1048576,
     }[validation]
     command = [
         "ts",
@@ -206,12 +211,20 @@ def run_smoke(
         "--max-model-len",
         str(context_limit),
         "--max-total-tokens",
-        "655360" if validation != "smoke" else "16384",
+        (
+            "2097152"
+            if agentic_validation
+            else ("655360" if validation != "smoke" else "16384")
+        ),
         "--max-num-seqs",
-        "64" if validation != "smoke" else "8",
+        str(max_sequences) if validation != "smoke" else "8",
         "--chunked-prefill-size",
         str(prefill_chunk_size),
-        *execution_args(execution_mode, prefill_chunk_size=prefill_chunk_size),
+        *execution_args(
+            execution_mode,
+            prefill_chunk_size=prefill_chunk_size,
+            max_sequences=max_sequences,
+        ),
         *decoding_args(snapshot, decoding=decoding),
         "--allow-reload-forward",
         "--enable-nan-detection",
@@ -227,11 +240,23 @@ def run_smoke(
         "paths",
         "profile",
         "long_context",
+        "agentic_paths",
     ):
         command.extend(
             [
                 "--enable-prefix-caching",
-                "--disable-kvstore",
+                *(
+                    [
+                        "--kvstore-ratio",
+                        "4",
+                        "--kvstore-io-backend",
+                        "direct",
+                        "--kvstore-write-policy",
+                        "write_through",
+                    ]
+                    if agentic_validation
+                    else ["--disable-kvstore"]
+                ),
                 "--enable-metrics",
                 "--metrics-port",
                 "8081",
@@ -242,7 +267,7 @@ def run_smoke(
     base = "http://127.0.0.1:8080"
     with (output / "server.log").open("w") as log:
         environment = dict(os.environ)
-        if validation in ("paths", "long_context"):
+        if validation in ("paths", "long_context", "agentic_paths"):
             # Match the upstream model-CI checks: no forward-path host syncs
             # or repeated JIT specialization after server startup.
             environment["TOKENSPEED_JIT_COMPILE_CHECK"] = "error"
@@ -396,6 +421,12 @@ def run_smoke(
                 )
 
                 validate_long_context(base, output, snapshot, tp=tp)
+            if validation == "agentic_paths":
+                from test.ci_system.minimax_amd_agentic_paths import (
+                    validate_agentic_paths,
+                )
+
+                validate_agentic_paths(base, output, snapshot, tp=tp)
             if validation == "profile":
                 from test.ci_system.minimax_amd_profile import profile_server
 
@@ -458,7 +489,15 @@ def main() -> None:
     )
     parser.add_argument(
         "--validation",
-        choices=("smoke", "accuracy", "benchmark", "paths", "profile", "long_context"),
+        choices=(
+            "smoke",
+            "accuracy",
+            "benchmark",
+            "paths",
+            "profile",
+            "long_context",
+            "agentic_paths",
+        ),
         required=True,
     )
     args = parser.parse_args()

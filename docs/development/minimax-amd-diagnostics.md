@@ -52,3 +52,21 @@ batches at C8 and C64. Other scheduler batch sizes and the dense draft FFN are
 outside this initial sweep. Preserve `gemm-results.json` and its individual timing
 samples; an isolated kernel improvement still needs serving and accuracy checks.
 Use `gemm_check` on MI350X, then `gemm_tune` on MI355X for performance decisions.
+
+
+### Million-token and Host L2 validation
+
+`agentic_paths` uses three different million-token archives with the passkey near
+10%, 50% and 90% of the input. Their early prefixes differ, so their combined
+cache footprint exceeds the 2,097,152-token device pool. Repeating the first
+archive must still return the correct answer, with at least 90% total prefix
+reuse and at least 75% host-prefix hits, measured from server counter deltas.
+
+This configuration sets a 1,048,576-token context limit, 128 sequence slots with
+matching graph capture capacity, and Host L2 at four times the device block
+count using direct transfers and write-through publication. Ratio-based host
+allocation respects the runtime's per-rank host-memory budget; inspect its
+resolved allocation and any cap in the server log. All four requests check the
+reported prompt length for truncation. JIT and data-plane sync guards remain
+enabled. This is a prerequisite for full-context replay, not an agentic
+throughput measurement or a comprehensive retrieval evaluation.
