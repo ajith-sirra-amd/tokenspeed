@@ -98,6 +98,8 @@ jobs:
             echo "Runner mismatch: $RUNNER_NAME; expected $EXPECTED_RUNNER"
             exit 1
           }
+          echo "results_root=$RUNNER_WORKSPACE/.minimax-results" >> "$GITHUB_OUTPUT"
+          echo "results_dir=$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -137,7 +139,18 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: minimax-${{ inputs.runner_label || 'mi350x-02' }}-${{ inputs.phase }}-${{ github.run_id }}
-          path: ${{ github.workspace }}/../.minimax-results/${{ github.run_id }}
+          path: ${{ steps.verify_runner.outputs.results_dir }}
+          if-no-files-found: error
+          retention-days: 14
+      - name: Recover retained MI350X diagnostic reports
+        if: always() && steps.verify_runner.outcome == 'success' && inputs.runner_label == 'mi350x-02' && inputs.phase == 'paths'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: minimax-mi350x-retained-reports-${{ github.run_id }}
+          path: |
+            ${{ steps.verify_runner.outputs.results_root }}/47793286846
+            ${{ steps.verify_runner.outputs.results_root }}/47793933490
           if-no-files-found: error
           retention-days: 14
       - name: Preserve compact reports in logs if artifact storage is unavailable
@@ -184,6 +197,8 @@ jobs:
             echo "Runner mismatch: $RUNNER_NAME; expected $EXPECTED_RUNNER"
             exit 1
           }
+          echo "results_root=$RUNNER_WORKSPACE/.minimax-results" >> "$GITHUB_OUTPUT"
+          echo "results_dir=$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -241,7 +256,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: minimax-${{ inputs.runner_label }}-profiler-probe-${{ github.run_id }}
-          path: ${{ github.workspace }}/../.minimax-results/${{ github.run_id }}
+          path: ${{ steps.verify_runner.outputs.results_dir }}
           if-no-files-found: error
           retention-days: 7
 
@@ -255,10 +270,12 @@ jobs:
       MODEL_CACHE: ${{ inputs.model_cache }}
     steps:
       - name: Verify the intended host runner
+        id: verify_runner
         run: |
           set -euo pipefail
           [[ "$RUNNER_NAME" == "$EXPECTED_RUNNER" ]]
           [[ -n "$MODEL_CACHE" ]]
+          echo "results_dir=$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -281,6 +298,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: minimax-checkpoint-${{ github.run_id }}
-          path: ${{ github.workspace }}/../.minimax-results/${{ github.run_id }}
+          path: ${{ steps.verify_runner.outputs.results_dir }}
           if-no-files-found: warn
           retention-days: 14
