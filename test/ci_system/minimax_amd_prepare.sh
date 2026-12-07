@@ -213,6 +213,9 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
         # of the automatic AITER_CK_FREE define from the JIT builder.
         export ENABLE_CK=0
         export AITER_CONFIG_MOE_NVFP4=/results/nvfp4-deterministic.csv
+        # AOT import skips the usual enum import that builds the shared tensor
+        # binding. Opus sorting needs this binding for large prefill batches.
+        python -c "import aiter.ops.enum"
     fi
     if [[ "$BRINGUP_STAGE" == setup ]]; then
         export PIP_CACHE_DIR=/runner-env/pip-cache

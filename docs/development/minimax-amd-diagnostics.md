@@ -156,6 +156,9 @@ can call the required HIP op without importing unrelated expert backends.
 The sparse checkout omits Composable Kernel; `ENABLE_CK=0` selects the bundled
 header shim. The pinned builder's automatic `AITER_CK_FREE` define alone does
 not select that shim and leaves compilation looking for `ck_tile/core.hpp`.
+Preparation explicitly imports `aiter.ops.enum` to build/load the common tensor
+binding skipped by AOT import mode. The native ctypes decode path does not need
+that binding, but the Opus sorting path for large prefill batches does.
 The working serving dependency is not replaced. No serving provider is added.
 
 Preparation records the exact dependency revision and creates a probe-only
