@@ -33,6 +33,7 @@ import time
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from test.ci_system.minimax_amd_host_admission import read_admission
 
 import torch
 
@@ -59,7 +60,7 @@ SUITES = [
 
 
 def wait_for_devices(
-    output: Path, *, timeout_seconds: int, required_devices: int
+    output: Path, *, timeout_seconds: int, required_devices: int, resident_bytes: int
 ) -> list[int]:
     """Poll existing allocations without stopping or resetting another workload."""
     deadline = time.monotonic() + timeout_seconds
@@ -80,7 +81,7 @@ def wait_for_devices(
             )
             if (
                 properties.gcnArchName.startswith("gfx950")
-                and total - free < 2 * 1024**3
+                and total - free < resident_bytes + 2 * 1024**3
             ):
                 eligible.append(index)
         output.joinpath("gpu-inventory.json").write_text(
@@ -214,11 +215,19 @@ def main() -> None:
                 package / relative,
                 args.output / f"aiter-{relative.replace('/', '-')}",
             )
+    admission = read_admission(
+        args.output / "host-gpu-admission.json",
+        source_sha=os.environ["GITHUB_SHA"],
+        now=time.time(),
+    )
     if not torch.version.hip or not torch.cuda.is_available():
         raise RuntimeError("ROCm PyTorch with visible AMD GPUs is required")
+    if torch.cuda.device_count() != admission["device_count"]:
+        raise RuntimeError("Host and container GPU visibility differ")
     eligible = wait_for_devices(
         args.output,
         timeout_seconds=args.idle_wait_seconds,
+        resident_bytes=admission["resident_bytes"],
         required_devices=(
             8
             if args.phase
