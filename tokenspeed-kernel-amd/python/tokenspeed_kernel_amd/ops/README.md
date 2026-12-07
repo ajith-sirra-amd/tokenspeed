@@ -740,8 +740,12 @@ rows on weights of at least 2**26 elements, use the prefill kernel above.
   code 255 gives infinity (as `exp2`) and code 0 gives 0 rather than 2^-127.
 - `M` is a runtime argument and is not specialized. The tile configuration
   comes from the smallest M bucket (16, 32, 64, 128, 256) covering `M`:
-  measured per bucket for the V4.1 TP4 projection shapes, a heuristic
-  otherwise. `K` is a compile-time model constant.
+  measured per bucket for the V4.1 TP4 projection shapes and the MiniMax
+  QKV/index, attention-output and shared-FFN projections at 32 and 256 rows,
+  a heuristic otherwise. MiniMax settings come from MI355X graph replay with
+  at least 512 MiB of rotating weights; the native UE8M0 overrides are kept
+  separate from FP32 K128 block-scale tuning and fallback. `K` is a
+  compile-time model constant.
 
 The same decode machinery also accepts the canonical FP32 block-scale
 contract described above, including partial final K128 groups. This form

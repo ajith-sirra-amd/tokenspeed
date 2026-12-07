@@ -739,6 +739,28 @@ _DECODE_CONFIGS: dict[tuple[int, int], dict[int, _Config]] = {
     },
 }
 
+# Native UE8M0 MiniMax projections, measured on MI355X at M=32 and M=256
+# with graph replay and >=512 MiB of rotating weights. These overrides must
+# not become fallback settings for the different FP32 K128 scale contract.
+_UE8M0_DECODE_CONFIGS: dict[tuple[int, int], dict[int, _Config]] = {
+    (2560, 6144): {
+        32: (32, 64, 256, 2, 4, 3, 4, 8),
+        256: (64, 64, 128, 1, 2, 3, 4, 8),
+    },
+    (6144, 2048): {
+        32: (32, 64, 256, 2, 4, 3, 2, 8),
+        256: (64, 64, 128, 1, 2, 3, 2, 8),
+    },
+    (1536, 6144): {
+        32: (16, 64, 256, 1, 4, 3, 4, 8),
+        256: (64, 64, 128, 2, 4, 2, 2, 8),
+    },
+    (6144, 768): {
+        32: (16, 64, 256, 1, 4, 3, 1, 8),
+        256: (32, 64, 256, 2, 4, 3, 1, 8),
+    },
+}
+
 # The FP32 block-scale contract's own sweeps, which take precedence for it:
 # GLM-5.3 q_b / wq_b / o_proj at TP8 and TP4 on MI355X under graph replay
 # with cold weights, at the row counts no other FP32 kernel serves faster.
@@ -788,7 +810,8 @@ def _heuristic_config(M: int, N: int, K: int, bucket: int) -> _Config:
 
 def _choose_config(M: int, N: int, K: int, fp32_scales: bool) -> _Config:
     bucket = next(bound for bound in DECODE_M_BUCKETS if M <= bound)
-    tuned = (_FP32_DECODE_CONFIGS if fp32_scales else {}).get((N, K), {}).get(bucket)
+    contract_configs = _FP32_DECODE_CONFIGS if fp32_scales else _UE8M0_DECODE_CONFIGS
+    tuned = contract_configs.get((N, K), {}).get(bucket)
     if tuned is None:
         tuned = _DECODE_CONFIGS.get((N, K), {}).get(bucket)
     if tuned is not None:

@@ -5,6 +5,20 @@ The manual MiniMax AMD validation workflow accepts `decoding=target` or
 three draft tokens, and greedy target verification. The same serving harness
 can exercise eager, decode-graph, and prefill-and-decode-graph execution.
 
+This branch qualifies the selected AMD dense MXFP8 decode tiles with FP8 main
+KV and BF16 index storage. Its kernel and regression-test files are identical
+to the implementation that passed 68 GPU checks, including graph replay,
+selection boundaries and repeated memory release/resume. Model-level checks
+use the accepted FP8 serving configuration with the original prefill and decode
+index kernels. Expert execution remains on the image's existing MXFP8 provider.
+
+Qualify TP4 and TP8 serving, then full GSM8K before claiming model-level
+improvement. The profile phase uses the original long-history diagnostic:
+128K shared prefix plus 1,024 new tokens, C64, 64 output tokens, full graphs and
+Host cache disabled. Raw rank/stage traces must match the parent workload and
+reconcile with reported kernel times. Isolated tile timings and summed GPU
+durations do not establish serving throughput.
+
 Start with the short `smoke` check. After generation and the three chat answers
 pass, use `paths` to check repeated prefixes, streaming, mixed request lengths,
 cancellation, and later generation. `profile` captures a short prefill/decode
