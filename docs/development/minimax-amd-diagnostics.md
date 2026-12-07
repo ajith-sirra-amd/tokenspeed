@@ -25,13 +25,22 @@ availability before loading the model and removes only its own container.
 GPU admission first takes a host lock shared by this harness, then records
 host process, utilization and VRAM telemetry without creating a GPU context.
 Every device must report no running processes and zero activity. Unknown
-telemetry or more than 8 GiB of unexplained resident memory prevents admission.
+telemetry or more than 16 GiB of resident memory prevents admission. The earlier
+8 GiB bound falsely rejected idle hosts retaining approximately 8–10 GiB after
+completed tests, with no processes and unchanged activity counters across
+15 minutes. Memory alone never establishes idleness: both process and activity
+checks remain mandatory, and this harness does not reset GPUs to reclaim it.
 The container requires this report to match its source commit and be at most
 120 seconds old. Its memory check allows the observed idle reservation plus
 2 GiB for context initialization. This avoids mistaking retained driver memory
 for an active model while still rejecting substantial allocation growth.
 The lock coordinates this harness only; it does not lock other applications.
 Preserve `host-gpu-admission.json` alongside the container GPU inventory.
+
+The gateway wheel is pinned by filename and SHA256. A matching cached file is
+verified before contacting PyPI, so repeated runs do not require a metadata
+lookup. Missing or corrupt files still require a successful download and hash
+verification; network failures remain visible.
 
 The small profiler probe compares eager launches with HIP graph replay in
 fresh processes, with and without main-thread collector initialization.
