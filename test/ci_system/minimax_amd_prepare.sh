@@ -29,8 +29,19 @@ stage=${2:?Pass setup or tests}
 result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID"
 mkdir -p "$result_dir"
 image="tokenspeed-minimax-ci:$GITHUB_SHA"
+# An explicit prior qualification image supports environment-only diagnostics.
+reuse_image=0
+if [[ "${MINIMAX_IMAGE:-}" == tokenspeed-minimax-ci:* ]]; then
+    image="$MINIMAX_IMAGE"
+    reuse_image=1
+fi
 container="ts-minimax-kernels-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 if [[ "$stage" == setup ]]; then
+    if [[ "$reuse_image" == 1 ]]; then
+        docker image inspect "$image" --format '{{.Id}}' > "$result_dir/image-id.txt"
+        printf '%s\n' "$image" > "$result_dir/reused-image.txt"
+        exit 0
+    fi
     docker build --progress plain --file docker/Dockerfile.amd --tag "$image-base" . \
         2>&1 | tee "$result_dir/docker-build.log"
     # The runner's Docker bridge cannot resolve GitHub during partial-clone fetches.
@@ -60,6 +71,21 @@ docker run --rm --name "$container" --device /dev/kfd --device /dev/dri \
         python3 -m pip freeze > /results/packages.txt
     }
     trap cleanup_results EXIT
+    # The ROCm wheel ships unversioned copies of HIP/HSA. Resolve the SONAMEs
+    # used by the source-built memory saver to those same runtime objects.
+    torch_lib=$(python3 -c "import importlib.util; from pathlib import Path; print(Path(importlib.util.find_spec(\"torch\").origin).parent / \"lib\")")
+    runtime_dir=/tmp/tokenspeed-rocm-runtime
+    mkdir -p "$runtime_dir"
+    for entry in libamdhip64.so:libamdhip64.so.7 libhsa-runtime64.so:libhsa-runtime64.so.1; do
+        library=${entry%%:*}
+        soname=${entry#*:}
+        test -f "$torch_lib/$library"
+        readelf -d "$torch_lib/$library" | sed -n "/SONAME/p"
+        ln -s "$torch_lib/$library" "$runtime_dir/$library"
+        ln -s "$torch_lib/$library" "$runtime_dir/$soname"
+    done
+    export LD_LIBRARY_PATH="$runtime_dir:$torch_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    printf "%s\n" "$LD_LIBRARY_PATH" > /results/hip-library-path.txt
     if [[ "$MINIMAX_TP" == 4 ]]; then
         python3 test/ci_system/pipeline.py execute \
             --config test/ci/ut/ut-minimax-m3.1-amd.yaml \
