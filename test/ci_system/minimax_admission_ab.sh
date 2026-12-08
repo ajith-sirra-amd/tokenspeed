@@ -51,7 +51,8 @@ for arm in before after; do
         --mount "type=bind,src=$GITHUB_WORKSPACE/test/ci_system,dst=/workspace/test/ci_system,readonly" \
         --mount "type=bind,src=$HF_HUB_CACHE,dst=/model-cache,readonly" \
         --mount type=bind,src=/data/hf_cache/hub,dst=/data/hf_cache/hub,readonly \
-        -e HF_HUB_CACHE=/model-cache -e MINIMAX_TP -e PYTHONUNBUFFERED=1 \
+        -e HF_HUB_CACHE=/model-cache -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 \
+        -e MINIMAX_TP -e PYTHONUNBUFFERED=1 \
         --entrypoint bash "$image" -euo pipefail -c '
         cleanup_results() { cp -a .ci-artifacts /results/ci-artifacts 2>/dev/null || true; }
         trap cleanup_results EXIT
