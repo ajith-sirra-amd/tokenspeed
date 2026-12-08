@@ -210,6 +210,8 @@ def run_smoke(
         "bfloat16",
         "--kv-cache-dtype",
         "fp8_e4m3",
+        "--msa-index-cache-dtype",
+        "fp8_e4m3",
         "--attention-backend",
         attention_backend(),
         "--moe-backend",

@@ -1005,6 +1005,8 @@ class ServerArgs:
     # Storage of Kimi-K3.1's DSA indexer key plane; None keeps its default.
     # Other models refuse a set value.
     dsa_index_k_format: str | None = None
+    # None retains the model dtype for MSA index keys, independently of main KV.
+    msa_index_cache_dtype: str | None = None
     indexer_logits_dtype: str = "float32"
     low_latency_max_num_tokens_per_gpu: int = 256
     max_cudagraph_capture_size: int | None = None
@@ -6637,6 +6639,16 @@ class ServerArgs:
             help="DSA indexer score precision. 'float32' preserves FP32 head "
             "reduction and logits. 'bfloat16' uses BF16 head reduction and "
             "logits with supported DeepGEMM FP8/MXFP4 index-K kernels.",
+        )
+        parser.add_argument(
+            "--msa-index-cache-dtype",
+            choices=["bfloat16", "fp8_e4m3"],
+            default=ServerArgs.msa_index_cache_dtype,
+            help="MiniMax sparse index-key storage, independently of main K/V. "
+            "Omission retains the model dtype. 'fp8_e4m3' stores normalized "
+            "keys with unit scale and converts them to BF16 for scoring; "
+            "it changes index-key precision. Other attention families refuse "
+            "this option, and bitwise numerics refuses FP8 index storage.",
         )
         parser.add_argument(
             "--disable-sampling-tp-sync",

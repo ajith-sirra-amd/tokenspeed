@@ -27,6 +27,7 @@ from dataclasses import dataclass
 import torch
 
 from tokenspeed.runtime.configs.model_config import ModelConfig
+from tokenspeed.runtime.configs.numerics import BITWISE_ENVELOPES
 from tokenspeed.runtime.layers.attention.configs.base import (
     AttnConfig,
     SoftmaxAttnConfig,
@@ -47,6 +48,7 @@ class MSAConfig(SoftmaxAttnConfig):
     not a second component.
     """
 
+    index_cache_dtype: torch.dtype
     full_attn_backend_name: str | None = None
     # Forward the dense leaf's tuning option without applying it to MSA.
     skip_softmax_threshold: float = 0.0
@@ -96,7 +98,21 @@ class MSAConfig(SoftmaxAttnConfig):
                 f"MiniMax sparse attention does not support kv_cache_quant_method={server_args.kv_cache_quant_method!r}."
             )
 
+        index_dtype = server_args.msa_index_cache_dtype
+        if index_dtype not in (None, "bfloat16", "fp8_e4m3"):
+            raise ValueError(f"Unsupported MSA index cache dtype: {index_dtype!r}")
+        if index_dtype == "fp8_e4m3":
+            if server_args.numerics in BITWISE_ENVELOPES:
+                raise ValueError(
+                    "FP8 MSA index storage is incompatible with bitwise numerics"
+                )
+
         spec = cls(
+            index_cache_dtype=(
+                model_config.dtype
+                if index_dtype is None
+                else resolve_dtype(index_dtype)
+            ),
             backend_name="msa",
             full_attn_backend_name=(
                 server_args.attention_backend
@@ -139,7 +155,7 @@ class MSAConfig(SoftmaxAttnConfig):
             * torch._utils._element_size(config.kv_cache_dtype)
         )
         index_cache_bytes = self.index_head_dim * torch._utils._element_size(
-            config.dtype
+            self.index_cache_dtype
         )
         num_layers = len(self.compute_layer_types)
         if num_layers:

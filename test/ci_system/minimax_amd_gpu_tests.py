@@ -39,6 +39,7 @@ from test.ci_system.minimax_amd_host_admission import read_admission
 import torch
 
 ROOT = Path("tokenspeed-kernel/test")
+INDEX_STORAGE_SUITE = ("msa-index-storage", ["ops/test_msa_index_cache_fp8.py"])
 SUITES = [
     ("routing", ["ops/moe/test_minimax_biased_grouped_topk.py"]),
     (
@@ -57,6 +58,7 @@ SUITES = [
         ["amd/gfx950/ops/moe/test_gluon_mxfp_quantize_gfx950.py", "-k", "mxfp8"],
     ),
     ("fp8-block", ["ops/test_fp8_quantization_block.py"]),
+    INDEX_STORAGE_SUITE,
 ]
 
 
@@ -321,6 +323,11 @@ def main() -> None:
                 [expert_test, "-k", "not test_experts_match_mxfp8_reference"],
             ),
             SUITES[6],
+            INDEX_STORAGE_SUITE,
+            (
+                "msa-index-dispatch",
+                ["ops/test_attention_msa.py", "-k", "fp8_kv_descale"],
+            ),
             ("expert-conversion", ["ops/test_nvfp4_to_mxfp8.py"]),
         ]
     if args.phase in (
@@ -335,6 +342,10 @@ def main() -> None:
         "agentic",
     ):
         model_suites = [
+            (
+                "runtime-index-storage",
+                [str(Path("test/runtime/test_msa_index_cache_storage.py").resolve())],
+            ),
             (
                 "runtime-model",
                 [str(Path("test/runtime/models/test_minimax_m3.py").resolve())],

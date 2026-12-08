@@ -2447,6 +2447,16 @@ compute configuration with the shared head geometry and its dense options.
 Changing that compute view never allocates a second cache or changes the
 model's storage family.
 
+MSA index-key precision is an explicit component property, independent of main
+K/V precision. `--msa-index-cache-dtype` can select BF16 or unit-scale FP8 E4M3;
+omission retains the model dtype. The component's byte estimate and the ordinary
+recipe use that same property. The existing arena owns allocation, prefix
+matching, Host transfers and release/resume for the index field. FP8 insertion
+rounds normalized keys without a separate scale plane, and the scorer converts
+them to the query dtype before arithmetic. This changes selected-block numerics
+and requires model accuracy validation. Other attention families reject the
+option, and bitwise numerics rejects FP8 index storage.
+
 `CacheRecipe` (`recipes/base.py`) is a template method: `setup_for_layers()` is
 the one place the four stages appear in order. `setup()` delegates to it with
 the complete layer window and a standalone capacity validator. A family fills in uniformly named

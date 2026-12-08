@@ -1,5 +1,5 @@
 name: MiniMax AMD validation
-run-name: MiniMax | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | TP${{ inputs.tp }} decode kernels | ${{ inputs.phase == 'benchmark' && format('8K-1K C{0}', inputs.benchmark_concurrencies) || inputs.phase }}
+run-name: MiniMax | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | TP${{ inputs.tp }} decode + FP8 index | ${{ inputs.phase == 'benchmark' && format('8K-1K C{0}', inputs.benchmark_concurrencies) || inputs.phase }}
 
 on:
   workflow_dispatch:

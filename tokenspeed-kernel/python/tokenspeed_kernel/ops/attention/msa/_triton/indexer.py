@@ -149,7 +149,7 @@ def _prefill_block_score_kernel(
             + page * stride_k_page
             + key_offsets[None, :] * stride_k_pos
             + dims[:, None] * stride_k_d,
-        )
+        ).to(query.dtype)
         logits = tl.dot(query, key, out_dtype=tl.float32) * scale
         logits = tl.where(
             query_positions[:, None] >= key_positions[None, :],
@@ -248,7 +248,7 @@ def _decode_block_score_kernel(
             + page * stride_k_page
             + key_offsets[:, None] * stride_k_pos
             + dims[None, :] * stride_k_d,
-        )
+        ).to(query.dtype)
         logits = tl.dot(key, query, out_dtype=tl.float32) * scale
         logits = tl.where(
             (key_positions[:, None] < visible_lens[None, :]) & query_mask[None, :],
@@ -339,7 +339,9 @@ def minimax_indexer(
             ``[tokens, local_index_heads, 128]``.
         index_k: Normalized and rotary-embedded shared index keys shaped
             ``[tokens, 128]``.
-        index_k_cache: Per-layer side cache shaped ``[slots, 128]``.
+        index_k_cache: Per-layer side cache shaped ``[slots, 128]``. BF16 or
+            unit-scale FP8 E4M3; FP8 keys convert to BF16 before scoring.
+            Cache writes round to the storage dtype without a scale plane.
         slot_mapping: Cache slot for every input token.
         block_table: Logical-to-physical page table shaped ``[requests, pages]``.
         seq_lens: Total sequence length for each request after this step.

@@ -1106,6 +1106,16 @@ class ModelConfig:
         else:
             self.attention_arch = AttentionArch.MHA
 
+        if (
+            server_args is not None
+            and not is_draft_worker
+            and server_args.msa_index_cache_dtype is not None
+            and self.attention_arch is not AttentionArch.MSA
+        ):
+            raise ValueError(
+                "--msa-index-cache-dtype requires MiniMax sparse attention"
+            )
+
         self.num_attention_heads = self.hf_text_config.num_attention_heads
         self.num_key_value_heads = getattr(
             self.hf_text_config, "num_key_value_heads", None

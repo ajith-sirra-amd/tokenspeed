@@ -429,15 +429,18 @@ def test_msa_decode_qlen4_verify_matches_per_token_decode(
 
 
 @requires_cuda
-@pytest.mark.parametrize("phase", ["decode", "extend"])
-def test_msa_fp8_kv_descale_matches_dequant_reference(phase: str) -> None:
+@pytest.mark.parametrize("phase", ["decode", "verify", "extend"])
+@pytest.mark.parametrize("index_dtype", [torch.bfloat16, torch.float8_e4m3fn])
+def test_msa_fp8_kv_descale_matches_dequant_reference(
+    phase: str, index_dtype: torch.dtype
+) -> None:
     """FP8 K/V + descales must match the BF16 kernel on the dequantized cache.
 
     The cache is quantized with known non-unit scales (K divided by 0.25, V by
     0.5 before conversion, mirroring the write-side convention), so the run
     without descales is a negative control: it must NOT match, proving the
     scales are actually applied. Runs through the public dispatch ops, which
-    also proves the FP8 signature is selectable.
+    also proves each independent main-KV/index-storage signature is selectable.
     """
     torch.manual_seed(20260722)
     old_tf32 = torch.backends.cuda.matmul.allow_tf32
@@ -445,7 +448,7 @@ def test_msa_fp8_kv_descale_matches_dequant_reference(phase: str) -> None:
     try:
         k_scale, v_scale = 0.25, 0.5
         prefix_len = 2305
-        new_tokens = 1 if phase == "decode" else 8
+        new_tokens = {"decode": 1, "verify": 4, "extend": 8}[phase]
         total_len = prefix_len + new_tokens
         num_blocks = math.ceil(total_len / _BLOCK_SIZE)
         num_pages = num_blocks + 1  # Physical page zero is the dummy page.
@@ -470,6 +473,7 @@ def test_msa_fp8_kv_descale_matches_dequant_reference(phase: str) -> None:
         index_key_cache[prefix_slots] = torch.randn(
             prefix_len, _HEAD_DIM, dtype=torch.bfloat16, device="cuda"
         )
+        index_key_cache = index_key_cache.to(index_dtype)
 
         new_positions = torch.arange(prefix_len, total_len, device="cuda")
         slot_mapping = (
@@ -501,9 +505,9 @@ def test_msa_fp8_kv_descale_matches_dequant_reference(phase: str) -> None:
             init_blocks=0,
             local_blocks=1,
         )
-        if phase == "decode":
+        if phase in ("decode", "verify"):
             op = msa_decode_with_kvcache
-            common.update(max_seqlen_q=1, max_seqlen_k=total_len)
+            common.update(max_seqlen_q=new_tokens, max_seqlen_k=total_len)
         else:
             op = msa_extend_with_kvcache
             common.update(
@@ -526,11 +530,47 @@ def test_msa_fp8_kv_descale_matches_dequant_reference(phase: str) -> None:
             v_scale=v_scale,
             **common,
         )
-        reference = op(q=query, k_cache=key_dequant, v_cache=value_dequant, **common)
+
+        def reference_output():
+            # Match the encoded keys exactly, including the current writes.
+            # Only their storage is widened for the existing BF16 dispatch.
+            return op(
+                q=query,
+                k_cache=key_dequant,
+                v_cache=value_dequant,
+                **dict(
+                    common,
+                    index_k_cache=index_key_cache.to(torch.bfloat16),
+                    index_k=index_key.to(index_dtype).to(torch.bfloat16),
+                ),
+            )
+
+        reference = reference_output()
         unscaled = op(q=query, k_cache=key_fp8, v_cache=value_fp8, **common)
+        bf16_kv = op(q=query, k_cache=key_dequant, v_cache=value_dequant, **common)
 
         torch.testing.assert_close(got, reference, atol=2e-2, rtol=2e-2)
+        torch.testing.assert_close(bf16_kv, reference, atol=2e-2, rtol=2e-2)
         assert not torch.allclose(unscaled, reference, atol=2e-2, rtol=2e-2)
+
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            captured = op(
+                q=query,
+                k_cache=key_fp8,
+                v_cache=value_fp8,
+                k_scale=k_scale,
+                v_scale=v_scale,
+                **common,
+            )
+        for _ in range(3):
+            query.normal_()
+            index_query.normal_()
+            index_key.normal_()
+            graph.replay()
+            torch.testing.assert_close(
+                captured, reference_output(), atol=2e-2, rtol=2e-2
+            )
 
         with pytest.raises(ValueError, match="only valid with an FP8 KV cache"):
             minimax_sparse_attention(

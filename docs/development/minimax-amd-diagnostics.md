@@ -1,5 +1,20 @@
 # MiniMax AMD execution diagnostics
 
+The `minimax-amd-decode-fp8-index` candidate combines the existing decode
+GEMM tiles and visible-block scorer with explicitly selected
+`--msa-index-cache-dtype fp8_e4m3`. The original prefill scorer, FP8 main K/V,
+MXFP8 experts, real DSpark acceptance, PF1024 and full graphs are unchanged.
+Index keys occupy half their BF16 payload and are converted back to BF16
+inside the scoring kernels. The cache recipe owns their storage; no separate
+allocator or model execution path is added. Omitting the option preserves
+the model's index dtype, and bitwise numerics reject FP8 storage.
+
+The candidate retains the independent index storage/dispatch, graph replay,
+cache-plan, memory release/resume and decode-GEMM regression suites. Qualify
+the combined source with TP4/TP8 serving and all 1,319 GSM8K questions before
+accepting throughput. Independent accuracy or kernel timing results do not
+qualify this combination. The experiments below record the parent candidates.
+
 The `minimax-amd-decode-benchmark` branch measures those combined decode
 changes with the existing fixed 8K/1K client at TP4, C8/C64 and a 70% shared
 prefix. It first recovers the completed baseline run `48003523018`, whose
