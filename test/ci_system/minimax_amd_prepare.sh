@@ -61,6 +61,7 @@ trap 'exit 130' INT TERM
 docker run --rm --name "$container" --device /dev/kfd --device /dev/dri \
     --shm-size 16g \
     --mount "type=bind,src=$result_dir,dst=/results" \
+    --mount "type=bind,src=$GITHUB_WORKSPACE/test/ci,dst=/workspace/test/ci,readonly" \
     --mount "type=bind,src=$HF_HUB_CACHE,dst=/model-cache,readonly" \
     --mount type=bind,src=/data/hf_cache/hub,dst=/data/hf_cache/hub,readonly \
     -e HF_HUB_CACHE=/model-cache -e MINIMAX_TP -e PYTHONUNBUFFERED=1 \
