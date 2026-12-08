@@ -1,5 +1,15 @@
 # MiniMax AMD execution diagnostics
 
+The `minimax-amd-decode-benchmark` branch measures those combined decode
+changes with the existing fixed 8K/1K client at TP4, C8/C64 and a 70% shared
+prefix. It first recovers the completed baseline run `48003523018`, whose
+artifact upload failed, using source-revision checks and per-file SHA256
+verification. Recovery uses no GPU work. The runtime, kernels, client and
+server settings are unchanged from the combined candidate; the comparison
+uses the same pinned image as the baseline. Audit the recovered baseline's
+commands and results before drawing a throughput conclusion. This fork-only
+experiment does not dispatch agentic workloads or modify the support PRs.
+
 The `minimax-amd-decode-combined` experiment combines the selected gfx950
 MXFP8 decode GEMM tiles with visible-block partitioning in the MSA decode
 scorer. Both production kernels and their direct regression tests are copied
