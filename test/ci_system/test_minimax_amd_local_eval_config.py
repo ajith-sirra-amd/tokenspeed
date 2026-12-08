@@ -41,6 +41,7 @@ def test_mounted_checkpoint_preserves_execution_and_evaluation():
     expected[expected.index("--model") + 1] = "/model mount/MiniMax"
     index = expected.index("--revision")
     del expected[index : index + 2]
+    expected += ["--served-model-name", "MiniMaxAI/MiniMax-M3.1-Flash"]
     assert shlex.split(changed["server"]["command"]) == expected
     assert "--tensor-parallel-size ${TP_SIZE}" in changed["server"]["command"]
     assert original == yaml.safe_load(CONFIG.read_text())

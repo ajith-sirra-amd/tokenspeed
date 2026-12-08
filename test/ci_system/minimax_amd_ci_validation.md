@@ -6,6 +6,8 @@ is mounted read-only at its original path so checkpoint symlinks remain valid.
 
 When `model_path` is supplied, a saved copy of the YAML changes only the server
 model argument to that directory and removes the Hub revision argument.
+The served model alias stays `MiniMaxAI/MiniMax-M3.1-Flash`, preserving
+the name used by the unchanged EvalScope client.
 Execution settings, full GSM8K evaluation and the 95% gate stay unchanged.
 The checkpoint report records shard verification and config SHA256; the
 local directory alone does not establish its Hub revision. The source YAML

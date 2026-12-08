@@ -47,6 +47,7 @@ def local_config(config: dict, model: Path) -> dict:
     result["server"]["command"] = original.replace(
         model_arg, f"--model {shlex.quote(str(model))}", 1
     ).replace(revision_arg, "", 1)
+    result["server"]["command"] += f" --served-model-name {MODEL}"
     return result
 
 
