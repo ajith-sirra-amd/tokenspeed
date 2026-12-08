@@ -28,6 +28,38 @@ stage=${2:?Pass setup or tests}
 [[ "$stage" == setup || "$stage" == tests ]]
 result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID"
 mkdir -p "$result_dir"
+if [[ "$phase" == benchmark && "$stage" == setup ]]; then
+    # Reupload completed accuracy and failed-profile evidence after DNS errors.
+    # This preparation step performs no model execution or GPU allocation.
+    python3 -m test.ci_system.minimax_amd_recover \
+        --results-root "$RUNNER_WORKSPACE/.minimax-results" --output "$result_dir" \
+        --source-run 47999938302 \
+        --source-sha 6a7f34b35d5e1843e59265e2b8e0c91769db902d
+    python3 -m test.ci_system.minimax_amd_recover \
+        --results-root "$RUNNER_WORKSPACE/.minimax-results" --output "$result_dir" \
+        --source-run 47994440728 \
+        --source-sha e4dbde62706ec55c51453d5aaa54628dade5b025
+    python3 - "$result_dir/recovered-47999938302" <<'PY'
+import json
+import sys
+from pathlib import Path
+from test.ci_system.minimax_amd_accuracy import validate_report
+
+source = Path(sys.argv[1])
+reports = list((source / "gsm8k-full").rglob("results_*.json"))
+answers = list((source / "gsm8k-full").rglob("samples_gsm8k_*.jsonl"))
+assert len(reports) == len(answers) == 1
+with answers[0].open() as stream:
+    samples = [json.loads(line) for line in stream]
+summary = validate_report(json.loads(reports[0].read_text()), samples)
+assert summary == json.loads((source / "accuracy-summary.json").read_text())
+assert summary["metrics"]["exact_match,strict-match"]["correct"] >= 1267
+assert summary["metrics"]["exact_match,flexible-extract"]["correct"] >= 1266
+print(json.dumps({"recovered_accuracy": summary}), flush=True)
+PY
+    tail -n 160 "$result_dir/recovered-47994440728/smoke.log" \
+        "$result_dir/recovered-47994440728/server.log"
+fi
 if [[ "$phase" == paths && "$stage" == setup ]]; then
     # Retain the failed profiler diagnostics whose artifact upload hit DNS
     # failure; no GPU work or test retry is needed to recover these files.

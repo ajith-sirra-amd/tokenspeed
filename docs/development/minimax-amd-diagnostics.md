@@ -213,3 +213,13 @@ Keep the public trace corpus, AgentX version, concurrency, measurement duration,
 prefill budget and speculative settings fixed when comparing BF16 and FP8 runs.
 Preserve the complete GSM8K result and distinguish numerical changes from
 transport corruption or mismatched cache-write/read scales.
+
+## Retained evidence recovery
+
+The experimental benchmark preparation also recovers the retained accuracy
+run 47999938302 and failed-profile run 47994440728 after artifact-upload DNS
+errors. `minimax_amd_recover.py` checks each admission record against the pinned
+source revision and writes a SHA256 manifest for every copied file. It performs
+no GPU work and does not rerun either workload. Recovery success only verifies
+provenance and bytes; accuracy samples and profile failures need separate review.
+The serving runtime, kernels, client and benchmark settings are unchanged.
