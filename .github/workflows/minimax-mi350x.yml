@@ -1,5 +1,5 @@
 name: MiniMax AMD validation
-run-name: MiniMax | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | TP${{ inputs.tp }} decode kernels | ${{ inputs.phase == 'benchmark' && format('8K-1K C{0}', inputs.benchmark_concurrencies) || inputs.phase }}
+run-name: MiniMax | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | TP${{ inputs.tp }} decode tuned | ${{ inputs.phase == 'benchmark' && format('8K-1K C{0}', inputs.benchmark_concurrencies) || inputs.phase }}
 
 on:
   workflow_dispatch:
@@ -111,7 +111,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Recover the completed fixed-length baseline
-        if: inputs.phase == 'benchmark'
+        if: inputs.phase == 'benchmark' && inputs.runner_label == 'mi350x-02'
         run: |
           set -euo pipefail
           [[ "$RUNNER_NAME" == tokenspeed-mi350x-02 ]]
