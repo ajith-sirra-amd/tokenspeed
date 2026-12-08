@@ -33,7 +33,8 @@ container="ts-minimax-kernels-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 if [[ "$stage" == setup ]]; then
     docker build --progress plain --file docker/Dockerfile.amd --tag "$image-base" . \
         2>&1 | tee "$result_dir/docker-build.log"
-    docker build --progress plain --build-arg "BASE_IMAGE=$image-base" \
+    # The runner's Docker bridge cannot resolve GitHub during partial-clone fetches.
+    docker build --network host --progress plain --build-arg "BASE_IMAGE=$image-base" \
         --file test/ci_system/minimax_amd_ci.Dockerfile --tag "$image" . \
         2>&1 | tee "$result_dir/dependency-build.log"
     docker image inspect "$image" --format '{{.Id}}' > "$result_dir/image-id.txt"
