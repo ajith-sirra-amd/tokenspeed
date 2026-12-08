@@ -1,5 +1,5 @@
 name: MiniMax AMD validation
-run-name: MiniMax | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | TP${{ inputs.tp }} decode + FP8 index | ${{ inputs.phase == 'benchmark' && format('8K-1K C{0}', inputs.benchmark_concurrencies) || inputs.phase }}
+run-name: MiniMax | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | TP${{ inputs.tp }} FP8 index retry | ${{ inputs.phase == 'benchmark' && format('8K-1K C{0}', inputs.benchmark_concurrencies) || inputs.phase }}
 
 on:
   workflow_dispatch:
@@ -122,6 +122,24 @@ jobs:
             --output "$result_dir" --source-run 48003523018 \
             --source-sha 4b70d7fbf7cdafd72334273bfb85fa3f5b44d622
           cat "$result_dir/recovered-48003523018/benchmark-summary.json"
+      - name: Preserve the previous TP8 startup diagnostics
+        if: inputs.runner_label == 'mi350x-02' && inputs.phase == 'paths'
+        run: |
+          set -euo pipefail
+          previous="$RUNNER_WORKSPACE/.minimax-results/48052003083"
+          result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID"
+          mkdir -p "$result_dir/previous-tp8"
+          for name in server.log smoke.log kernel-results.json server-command.json environment.json; do
+            if [[ -f "$previous/$name" ]]; then
+              cp "$previous/$name" "$result_dir/previous-tp8/$name"
+              sha256sum "$result_dir/previous-tp8/$name"
+            fi
+          done
+          for name in server.log smoke.log; do
+            if [[ -f "$previous/$name" ]]; then
+              cat "$previous/$name"
+            fi
+          done
       - name: Inspect host and cached checkpoints without allocating GPUs
         run: |
           set -euo pipefail
@@ -152,6 +170,15 @@ jobs:
           MINIMAX_IMAGE: ${{ inputs.image }}
         run: |
           bash test/ci_system/minimax_amd_prepare.sh "$BRINGUP_PHASE" tests
+      - name: Print full startup diagnostics after a failure
+        if: failure()
+        run: |
+          for name in server.log smoke.log; do
+            path="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID/$name"
+            if [[ -f "$path" ]]; then
+              cat "$path"
+            fi
+          done
       - name: Save preparation and kernel results
         if: always() && inputs.phase != '' && inputs.phase != 'inventory'
         continue-on-error: true

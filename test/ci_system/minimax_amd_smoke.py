@@ -278,6 +278,10 @@ def run_smoke(
     base = "http://127.0.0.1:8080"
     with (output / "server.log").open("w") as log:
         environment = dict(os.environ)
+        # All indexed checkpoint shards were verified above. Serving needs no
+        # Hub metadata requests; dataset preparation runs in a separate process.
+        environment["HF_HUB_OFFLINE"] = "1"
+        environment["TRANSFORMERS_OFFLINE"] = "1"
         if validation == "agentic_paths":
             environment["TOKENSPEED_CACHE_EVENT_LOG"] = "1"
             environment["TOKENSPEED_CACHE_EVENT_INSTANCE"] = f"minimax-{host_cache_io}"
@@ -299,6 +303,8 @@ def run_smoke(
                 {
                     name: environment.get(name)
                     for name in (
+                        "HF_HUB_OFFLINE",
+                        "TRANSFORMERS_OFFLINE",
                         "TOKENSPEED_JIT_COMPILE_CHECK",
                         "TOKENSPEED_DATA_PLANE_SYNC_DEBUG",
                         "AITER_FLYDSL_FORCE_REDUCE",
