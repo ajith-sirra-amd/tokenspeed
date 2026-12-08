@@ -59,6 +59,68 @@ regressions, not a target to lower accuracy toward: it leaves at least 1.66
 percentage points below these measured results. The older lm-eval scores
 below use different prompts and do not establish this threshold.
 
+### Checking the hardware-admission cleanup
+
+After removing the runtime's AMD-specific capability branch, fresh MI350X
+validation passed 30 kernel tests and 35 runtime/model tests, with one expected
+NVIDIA-only skip. The new tests use the real loader, model constructor and
+registry to check accepted and rejected hardware/provider combinations.
+Simulated NVIDIA hardware in these tests checks selection; it does not execute
+NVIDIA kernels.
+
+| Configuration | Before accuracy | After accuracy | Before evaluation time | After evaluation time | Mean request time, before → after |
+| --- | --- | --- | --- | --- | --- |
+| TP4 | 1275/1319 (96.664%) | [1278/1319 (96.892%)](https://github.com/ajith-sirra-amd/tokenspeed/actions/runs/48026969843) | 204 s | 253 s | 7.855 → 7.984 s |
+| TP8 | 1280/1319 (97.043%) | [1277/1319 (96.816%)](https://github.com/ajith-sirra-amd/tokenspeed/actions/runs/48028858630) | 261 s | 186 s | 6.311 → 6.218 s |
+
+These times exclude image preparation and server startup. Both evaluations
+passed the shared 95% accuracy gate and returned every answer without request
+errors. The before runs are the calibration runs linked above.
+
+GSM8K is useful for accuracy, but its answers have different lengths. Think
+of a class finishing an exam: one student writing a very long answer can
+delay the whole class's finish time. Here, output volume changed from 257,197
+to 263,842 tokens at TP4 and from 256,116 to 251,841 at TP8. Individual long
+answers changed the total duration much more than the average request time.
+Those durations alone cannot establish a throughput improvement or regression.
+
+The [fixed-length A/B run](https://github.com/ajith-sirra-amd/tokenspeed/actions/runs/48031476332)
+compares the old and updated runtime on the same MI350X host at TP4. Both use
+EvalScope 1.11.1's `evalscope perf` client, 8,192 input tokens, exactly 1,024
+output tokens, and 5,734 shared-prefix tokens (69.995%). A prefix-only warmup
+precedes C8 with 64 requests and C64 with 256 requests. Random inputs use seed
+42, greedy decoding and `ignore_eos=true`.
+
+The server uses BF16 KV, Triton attention, `aiter_mxfp8` experts, 64 sequence
+slots, a 512-token prefill chunk and decode graphs. Prefill graphs, host KV
+storage and speculation are disabled. Both images use the same dependency
+stack and offline checkpoint lookup. The only production source difference
+is the hardware-admission cleanup in `mxfp8_nvfp4.py`; this comparison does
+not isolate the earlier kernel or shared HIP/HSA setup changes.
+
+| Concurrency | Before output tokens/s | After output tokens/s | Change | Before → after TTFT (ms) | Before → after TPOT (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| C8 | 445.56 | 441.34 | -0.95% | 3432.73 → 3419.99 | 14.60 → 14.78 |
+| C64 | 964.72 | 960.87 | -0.40% | 23294.52 → 23498.36 | 43.42 → 43.54 |
+
+Throughput is the total across four GPUs and includes draining the fixed
+request count. Every arm completed all 64/256 requests with zero failures,
+exactly 8,192/1,024 average token lengths and a client-reported 69.9951% KV
+cache hit rate. Saved client commands and server YAMLs are identical between
+arms; both pipeline results and container cleanup passed.
+
+The measured throughput differences are under 1%. This single paired run
+shows no large performance change, but cannot establish a repeatable small
+regression or improvement. Think of timing the same delivery route twice:
+nearly equal times confirm that a paperwork change did not cause a large
+delay; they do not prove the vans have identical speed in every condition.
+
+The before image is built at `3cec1b1c2fe9fde18868e040c1c8e0cfc631af0c`;
+the updated runtime image is `08c0b94c69c6d3cca234937fc12d925f8736af45`.
+The fork-only benchmark harness is recorded at
+`80c0a4028a5f17d9756c92bc889a43aab663a252`. These MI350X decode-graph results
+are separate from the earlier MI355X measurements with prefill graphs below.
+
 ## Source revisions
 
 These long identifiers are version fingerprints, like the edition number of a
