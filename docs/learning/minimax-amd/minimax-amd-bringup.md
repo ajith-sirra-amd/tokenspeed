@@ -37,9 +37,16 @@ workshop's tools or inspecting another copy of the engine.
 
 Fresh standard-AMD-stack qualification and its current results are tracked in
 [#4304's validation record](https://github.com/lightseekorg/tokenspeed/pull/4304).
-Full GSM8K uses EvalScope's standard prompts; the older lm-eval scores below
-cannot establish this new task's accuracy threshold. The task remains
-manual-only until fresh results support a calibrated floor.
+Full GSM8K uses EvalScope 1.11.1's standard four-shot prompts. Fresh MI350X
+[TP4 validation](https://github.com/ajith-sirra-amd/tokenspeed/actions/runs/48017916076)
+scored 1275/1319 (96.664%), and
+[TP8 validation](https://github.com/ajith-sirra-amd/tokenspeed/actions/runs/48019667124)
+scored 1280/1319 (97.043%). Both include every question, and the saved answers
+independently reproduce both scores. The shared task runs post-submit or
+manually with a 95% accuracy floor. Think of that floor as a smoke alarm for
+regressions, not a target to lower accuracy toward: it leaves at least 1.66
+percentage points below these measured results. The older lm-eval scores
+below use different prompts and do not establish this threshold.
 
 ## Source revisions
 
