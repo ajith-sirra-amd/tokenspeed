@@ -55,13 +55,16 @@ exec {minimax_gpu_lock}>/tmp/tokenspeed-minimax-gpu.lock
 flock -n "$minimax_gpu_lock"
 python3 test/ci_system/minimax_amd_host_admission.py \
     --output "$result_dir/host-gpu-admission.json" --wait-seconds 900
+# Host networking uses the shared YAML port; refuse an occupied listener.
+python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 8000)); s.close()'
 cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
-docker run --rm --name "$container" --device /dev/kfd --device /dev/dri \
+docker run --rm --network host --name "$container" --device /dev/kfd --device /dev/dri \
     --shm-size 16g \
     --mount "type=bind,src=$result_dir,dst=/results" \
     --mount "type=bind,src=$GITHUB_WORKSPACE/test/ci,dst=/workspace/test/ci,readonly" \
+    --mount "type=bind,src=$GITHUB_WORKSPACE/test/ci_system,dst=/workspace/test/ci_system,readonly" \
     --mount "type=bind,src=$HF_HUB_CACHE,dst=/model-cache,readonly" \
     --mount type=bind,src=/data/hf_cache/hub,dst=/data/hf_cache/hub,readonly \
     -e HF_HUB_CACHE=/model-cache -e MINIMAX_TP -e PYTHONUNBUFFERED=1 \
@@ -72,21 +75,6 @@ docker run --rm --name "$container" --device /dev/kfd --device /dev/dri \
         python3 -m pip freeze > /results/packages.txt
     }
     trap cleanup_results EXIT
-    # The ROCm wheel ships unversioned copies of HIP/HSA. Resolve the SONAMEs
-    # used by the source-built memory saver to those same runtime objects.
-    torch_lib=$(python3 -c "import importlib.util; from pathlib import Path; print(Path(importlib.util.find_spec(\"torch\").origin).parent / \"lib\")")
-    runtime_dir=/tmp/tokenspeed-rocm-runtime
-    mkdir -p "$runtime_dir"
-    for entry in libamdhip64.so:libamdhip64.so.7 libhsa-runtime64.so:libhsa-runtime64.so.1; do
-        library=${entry%%:*}
-        soname=${entry#*:}
-        test -f "$torch_lib/$library"
-        readelf -d "$torch_lib/$library" | sed -n "/SONAME/p"
-        ln -s "$torch_lib/$library" "$runtime_dir/$library"
-        ln -s "$torch_lib/$library" "$runtime_dir/$soname"
-    done
-    export LD_LIBRARY_PATH="$runtime_dir:$torch_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-    printf "%s\n" "$LD_LIBRARY_PATH" > /results/hip-library-path.txt
     if [[ "$MINIMAX_TP" == 4 ]]; then
         python3 test/ci_system/pipeline.py execute \
             --config test/ci/ut/ut-minimax-m3.1-amd.yaml \
