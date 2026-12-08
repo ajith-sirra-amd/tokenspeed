@@ -29,17 +29,21 @@ stage=${2:?Pass setup or tests}
 result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID"
 mkdir -p "$result_dir"
 image="tokenspeed-minimax-ci:$GITHUB_SHA"
-# An explicit prior qualification image supports environment-only diagnostics.
+# Reuse the qualified dependency stack, installing the current runtime source.
 reuse_image=0
 if [[ "${MINIMAX_IMAGE:-}" == tokenspeed-minimax-ci:* ]]; then
-    image="$MINIMAX_IMAGE"
+    base_image="$MINIMAX_IMAGE"
     reuse_image=1
 fi
 container="ts-minimax-kernels-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 if [[ "$stage" == setup ]]; then
     if [[ "$reuse_image" == 1 ]]; then
+        docker image inspect "$base_image" --format '{{.Id}}' > "$result_dir/base-image-id.txt"
+        printf '%s\n' "$base_image" > "$result_dir/reused-image.txt"
+        docker build --network host --progress plain --build-arg "BASE_IMAGE=$base_image" \
+            --file test/ci_system/minimax_amd_ci_runtime.Dockerfile --tag "$image" . \
+            2>&1 | tee "$result_dir/runtime-build.log"
         docker image inspect "$image" --format '{{.Id}}' > "$result_dir/image-id.txt"
-        printf '%s\n' "$image" > "$result_dir/reused-image.txt"
         exit 0
     fi
     docker build --progress plain --file docker/Dockerfile.amd --tag "$image-base" . \

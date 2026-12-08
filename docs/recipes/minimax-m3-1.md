@@ -19,6 +19,9 @@ Before you start, complete the following preparations:
 
 For checkpoints that declare `quant_method: mxfp8` with
 `moe_quant_algo: NVFP4`, TokenSpeed automatically selects `mxfp8_nvfp4`.
+The configuration uses the common MXFP8 loader baseline; the kernel registry
+checks the selected expert provider's hardware and operation requirements
+during model construction, before checkpoint weights are loaded.
 On Blackwell, projections use MXFP8 and routed experts use NVFP4. On AMD
 gfx950, the optional `aiter_mxfp8` provider converts stored NVFP4 experts to
 MXFP8 once at load time.
@@ -68,8 +71,13 @@ BF16 rounding before MXFP8 quantization. This is not native FP4 expert execution
 
 Use an AITER/FlyDSL build providing `ActivationType.Swiglu`, per-1x32 MXFP8
 quantization, interleaved expert layouts and `swiglu_limit`. Validation used
-`amd-aiter==0.1.29` and `flydsl==0.4.2`; use builds compatible with your ROCm
-and PyTorch environment. ROCm setup builds
+`amd-aiter==0.1.29` and `flydsl==0.4.2`. The optional
+`tokenspeed-kernel/python/requirements/rocm-aiter.txt` pins the AITER v0.1.29
+source commit and FlyDSL version. After installing the ROCm environment,
+set `AITER_USE_SYSTEM_TRITON=1` and install that file with
+`python3 -m pip install --no-build-isolation -r` followed by its path. This
+builds AITER against the installed PyTorch and retains the existing Triton.
+ROCm setup builds
 `torch_memory_saver==0.0.10` from source with `TMS_PLATFORM=hip`; PyPI's CUDA
 wheels are not a substitute.
 
@@ -80,37 +88,3 @@ when serving from a read-only image. These bounds cover the fixed 8K/1K
 validation workload, not a million-token context claim. AMD speculative,
 multimodal and compressed-KV configurations are outside this recipe's
 validation scope.
-
-### Validation workflow
-
-The validation workflow selects an explicit runner label and verifies the
-runner name before inspecting the host or starting containers. The MI350X
-validation target uses the `mi350x-02` label and an HF cache rooted at
-`/data/hf_cache/hub`; pass the resolved `snapshots/<revision>` directory as
-`model_path` when selecting a cached checkpoint explicitly.
-
-The validation workflow's `paths` task also enables the upstream model-CI
-checks for forward-path host synchronization and JIT specialization after
-startup. These checks must pass before claiming upstream CI compatibility.
-
-#### Full GSM8K validation
-
-The MiniMax AMD validation workflow's `accuracy` task evaluates all 1,319
-GSM8K test questions with the pinned lm-evaluation-harness, five-shot prompts,
-greedy decoding, and a 16,384-token output limit. The task records the dataset
-revision, evaluator revision, server and client commands, all model answers,
-and both strict-match and flexible-extraction scores. Each metric must reach
-0.90; incomplete output or a subset cannot pass. This is a full accuracy run,
-not the earlier 32-question smoke check.
-
-The client has 64 requests in flight. Serving uses a 20,480-token context and
-a 655,360-token KV pool, with the selected TP4/TP8 and execution mode. A score
-is specific to those settings and the checkpoint recorded in the artifacts;
-matching another server's evaluation protocol does not make its weights,
-quantization, or inference configuration identical.
-
-The validation-only `download` task can stage the pinned checkpoint in a
-writable cache supplied through `model_cache`. It reuses matching-size,
-content-addressed blobs from the existing read-only cache and downloads
-missing files. It checks available storage before downloading and verifies
-all target/draft weight indices afterwards; no GPU allocation is involved.
