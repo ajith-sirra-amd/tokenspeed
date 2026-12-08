@@ -25,15 +25,26 @@ version was inspected, what passed, and how to reproduce its settings.
 - [#4305](https://github.com/lightseekorg/tokenspeed/pull/4305): the shared MSA
   dense-leaf configuration fix.
 - [#4306](https://github.com/lightseekorg/tokenspeed/pull/4306): AMD model/kernel
-  support, dependent on #4305.
+  support, dependent on #4305 and the shared AMD setup in #4366.
+- [#4366](https://github.com/lightseekorg/tokenspeed/pull/4366): shared HIP/HSA
+  library setup and the HIP build of memory saver, extracted from #4306.
 - [#4304](https://github.com/lightseekorg/tokenspeed/pull/4304): CI only, dependent
-  on both support PRs. Its five-file diff uses declarative YAMLs, shared runner
-  labels, `pipeline.py`, the existing dispatcher and EvalScope. The custom
+  on the support and AMD setup PRs. Its five-file diff uses declarative YAMLs,
+  shared runner labels, `pipeline.py`, the existing dispatcher and EvalScope. The custom
   workflow and duplicated runtime changes were removed.
 
 Think of the model as the engine and CI as the inspection sheet. A reviewer
 should be able to review the inspection sheet without learning another
 workshop's tools or inspecting another copy of the engine.
+
+Hardware eligibility belongs to the kernel registry. The mixed MXFP8/NVFP4
+configuration inherits the common MXFP8 loader baseline, and the selected
+expert provider checks hardware and operation requirements during model
+construction. Think of the runtime as ordering a calculation and the registry
+as choosing a machine that can perform it. An NVFP4 checkpoint describes how
+weights are stored; the selected provider decides whether to compute directly
+in NVFP4 or convert those weights to MXFP8. Unsupported providers fail before
+checkpoint weights are loaded.
 
 Fresh standard-AMD-stack qualification and its current results are tracked in
 [#4304's validation record](https://github.com/lightseekorg/tokenspeed/pull/4304).
