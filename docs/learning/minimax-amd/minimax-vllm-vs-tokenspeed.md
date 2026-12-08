@@ -268,8 +268,9 @@ is MI350X TP8; there is no new MI355X validation for that refreshed source here.
   configuration in shared code, so it applies on NVIDIA as well.
 - [#4306](https://github.com/lightseekorg/tokenspeed/pull/4306) adds the AMD expert
   provider and corrects shared TP8 index-head replication. It depends on #4305.
-- [#4304](https://github.com/lightseekorg/tokenspeed/pull/4304) combines the
-  implementation with validation tooling; it overlaps the focused pair.
+- [#4304](https://github.com/lightseekorg/tokenspeed/pull/4304) now contains
+  shared declarative CI tasks and depends on #4305/#4306. Its earlier combined
+  implementation is the historical validation source linked in this audit.
 
 The AMD expert provider cannot be selected on NVIDIA. NVIDIA keeps its existing
 native NVFP4 requirement, and importing TS does not force an AITER dependency.

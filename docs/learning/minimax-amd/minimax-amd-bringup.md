@@ -6,8 +6,9 @@ This is the practical companion to the
 Read the execution guide first, the comparison second, and this record when
 reproducing a configuration or assessing a support claim.
 
-The documentation records an audit performed on December 7, 2026. It is a
-snapshot of pinned implementations and completed runs, not a live CI dashboard.
+The implementation audit below records December 7, 2026. The PR structure
+and review lessons were updated on December 8. Pinned results remain tied
+to their recorded revisions; this is not a live CI dashboard.
 The documentation branch does not enable additional runtime features.
 
 Think of this file as the restaurant's recipe card and inspection record.
@@ -18,6 +19,27 @@ version was inspected, what passed, and how to reproduce its settings.
 - Use the [TS command](#validated-ts-command) or [SA command](#exact-sa-reference-command)
   when reproducing a setup.
 - Read [clients and measurement](#clients-and-measurement) before comparing numbers.
+
+## Current PR structure
+
+- [#4305](https://github.com/lightseekorg/tokenspeed/pull/4305): the shared MSA
+  dense-leaf configuration fix.
+- [#4306](https://github.com/lightseekorg/tokenspeed/pull/4306): AMD model/kernel
+  support, dependent on #4305.
+- [#4304](https://github.com/lightseekorg/tokenspeed/pull/4304): CI only, dependent
+  on both support PRs. Its five-file diff uses declarative YAMLs, shared runner
+  labels, `pipeline.py`, the existing dispatcher and EvalScope. The custom
+  workflow and duplicated runtime changes were removed.
+
+Think of the model as the engine and CI as the inspection sheet. A reviewer
+should be able to review the inspection sheet without learning another
+workshop's tools or inspecting another copy of the engine.
+
+The fresh standard-AMD-stack qualification is
+[run 48008771687](https://github.com/ajith-sirra-amd/tokenspeed/actions/runs/48008771687).
+Its result is pending. Full GSM8K uses EvalScope's standard prompts; the older
+lm-eval scores below cannot establish this new task's accuracy threshold.
+The task remains manual-only until fresh results support a calibrated floor.
 
 ## Source revisions
 
@@ -33,14 +55,13 @@ textbook. They make a result reproducible. You can skip them on a first reading.
 | Upstream base of audited source | `0e7c82af5597d2687417cdde36f6da68c3441355` |
 | Attention configuration fix | [PR #4305](https://github.com/lightseekorg/tokenspeed/pull/4305), head `69ecd7e969aad1285605bb733dc72170137d4dd0` at audit |
 | AMD model support | [PR #4306](https://github.com/lightseekorg/tokenspeed/pull/4306), head `b5c7c046f0eaa3fc46a3b420b988865b758aceeb` at audit |
-| Combined implementation and validation workflow | [PR #4304](https://github.com/lightseekorg/tokenspeed/pull/4304), head `8cfed308eef2b7b738581156b32760a70c677221` at audit |
+| Historical combined validation source | [PR #4304](https://github.com/lightseekorg/tokenspeed/pull/4304), head `8cfed308eef2b7b738581156b32760a70c677221` at audit |
 | SA reference | [Run 45233004275, attempt 1](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/45233004275/attempts/1), single-instance TP4 results |
 
-The AMD support PR depends on the attention fix. The combined PR overlaps that
-pair; it is not an additional independent optimization to stack on top. At the
-audited revisions, production runtime/kernel changes and regression tests in
-the combined validation tree match the focused pair applied together. Harness
-and documentation differences are separate from that equivalence.
+At the historical revisions above, the combined validation tree contained
+the focused pair applied together. It was not another independent optimization.
+#4304 has since been reduced to CI only, as described above; these older
+revisions identify the implementation actually exercised by the older runs.
 
 Use the [pinned model recipe](https://github.com/ajith-sirra-amd/tokenspeed/blob/8cfed308eef2b7b738581156b32760a70c677221/docs/recipes/minimax-m3-1.md)
 for installation and supported provider details. An unmodified older `main`
@@ -221,3 +242,24 @@ NIAH is useful for long-context retrieval behavior, but it does not replace
 GSM8K or certify general model accuracy. No universal MiniMax GSM8K floor or
 mandatory NIAH prerequisite was found in the TS contribution guidance inspected
 for this audit; maintainers may request model-specific validation.
+
+
+## Learning from merged model-support reviews
+
+These examples show how reviewers assessed real changes. They are useful
+precedents, not a guarantee that another PR will be accepted.
+
+| Merged PR | What the review or validation established | Apply the lesson |
+| --- | --- | --- |
+| [#4069: AMD GLM checkpoint support](https://github.com/lightseekorg/tokenspeed/pull/4069) | Maintainer `antiagainst` requested explicit NVIDIA/AMD recipe sections and complete AMD parameters, then approved. Automated review checked unaffected loaders, numerical semantics, wide offsets and recompilation. | Make the supported configuration reproducible and preserve other models' behavior. |
+| [#4154: AMD GLM CI](https://github.com/lightseekorg/tokenspeed/pull/4154) | A separate small CI PR used shared YAMLs and dispatcher entries. Three GSM8K scores of 0.961–0.964 supported a 0.94 threshold. Automated review checked prompt headroom and client/server concurrency. | Reuse CI infrastructure and derive the accuracy gate from measurements. |
+| [#4193: Qwen4 on gfx950](https://github.com/lightseekorg/tokenspeed/pull/4193) | Reused existing kernels, reported repeated serial A/B runs and full GSM8K, and passed 931 tests with 132 skipped. Review caught test names and algorithm docs that no longer matched coverage. | Measure with controlled settings and keep contracts and coverage descriptions accurate. |
+| [#3205: MiniMax shared decoder](https://github.com/lightseekorg/tokenspeed/pull/3205) | Replaced a copied forward path with `BaseDecoderLayer`. Automated review found that a test missed the positive previous-MoE case. | Use shared model structures and write tests that expose incomplete implementations. |
+| [#3682: Inkling 2 Mini](https://github.com/lightseekorg/tokenspeed/pull/3682) | Automated review found a cold-cache first-start problem and rejected production fallbacks added only for incomplete test fixtures. | Check first startup; fix tests without weakening production contracts. |
+| [#4147: Qwen4 NVFP4](https://github.com/lightseekorg/tokenspeed/pull/4147) | Automated review checked provider placement, unsupported settings, int64 offsets, recompilation, and allocation release/resume. | Hardware support covers selection and memory lifecycle as well as generated answers. |
+
+Human maintainer requests and automated findings are distinguished above.
+The repository's own `AGENTS.md` supplies the explicit architectural rules:
+shared execution paths, third-party kernels behind `tokenspeed-kernel`,
+registry dispatch, optional vendor dependencies, and behavioral tests.
+A successful model run alone does not establish compliance with those rules.
