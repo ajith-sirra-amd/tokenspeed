@@ -35,11 +35,11 @@ Think of the model as the engine and CI as the inspection sheet. A reviewer
 should be able to review the inspection sheet without learning another
 workshop's tools or inspecting another copy of the engine.
 
-The fresh standard-AMD-stack qualification is
-[run 48008771687](https://github.com/ajith-sirra-amd/tokenspeed/actions/runs/48008771687).
-Its result is pending. Full GSM8K uses EvalScope's standard prompts; the older
-lm-eval scores below cannot establish this new task's accuracy threshold.
-The task remains manual-only until fresh results support a calibrated floor.
+Fresh standard-AMD-stack qualification and its current results are tracked in
+[#4304's validation record](https://github.com/lightseekorg/tokenspeed/pull/4304).
+Full GSM8K uses EvalScope's standard prompts; the older lm-eval scores below
+cannot establish this new task's accuracy threshold. The task remains
+manual-only until fresh results support a calibrated floor.
 
 ## Source revisions
 
