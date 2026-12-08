@@ -25,7 +25,10 @@ set -euo pipefail
 phase=${1:?Pass accuracy}
 stage=${2:?Pass setup or tests}
 [[ "$phase" == accuracy && ( "$stage" == setup || "$stage" == tests ) ]]
-[[ "$RUNNER_NAME" == tokenspeed-mi350x-02 && "$MINIMAX_HARDWARE" == MI350X ]]
+case "$MINIMAX_HARDWARE:$RUNNER_NAME" in
+    MI350X:tokenspeed-mi350x-02|MI355X:tokenspeed-mi355x-01) ;;
+    *) echo "Unexpected hardware/runner: $MINIMAX_HARDWARE:$RUNNER_NAME" >&2; exit 1 ;;
+esac
 result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID"
 mkdir -p "$result_dir"
 image="tokenspeed-minimax-ci:$GITHUB_SHA"
@@ -69,9 +72,8 @@ docker run --rm --network host --name "$container" --device /dev/kfd --device /d
     --mount "type=bind,src=$result_dir,dst=/results" \
     --mount "type=bind,src=$GITHUB_WORKSPACE/test/ci,dst=/workspace/test/ci,readonly" \
     --mount "type=bind,src=$GITHUB_WORKSPACE/test/ci_system,dst=/workspace/test/ci_system,readonly" \
-    --mount "type=bind,src=$HF_HUB_CACHE,dst=/model-cache,readonly" \
-    --mount type=bind,src=/data/hf_cache/hub,dst=/data/hf_cache/hub,readonly \
-    -e HF_HUB_CACHE=/model-cache -e MINIMAX_TP -e PYTHONUNBUFFERED=1 \
+    --mount "type=bind,src=$HF_HUB_CACHE,dst=$HF_HUB_CACHE,readonly" \
+    -e HF_HUB_CACHE -e MINIMAX_MODEL_PATH -e MINIMAX_TP -e PYTHONUNBUFFERED=1 \
     --entrypoint bash "$image" -euo pipefail -c '
     cleanup_results() {
         cp -a .ci-artifacts /results/ci-artifacts 2>/dev/null || true
@@ -79,6 +81,14 @@ docker run --rm --network host --name "$container" --device /dev/kfd --device /d
         python3 -m pip freeze > /results/packages.txt
     }
     trap cleanup_results EXIT
+    eval_config=test/ci/eval/minimax-m3.1-mxfp8-nvfp4-evalscope-gsm8k-amd.yaml
+    if [[ -n "${MINIMAX_MODEL_PATH:-}" ]]; then
+        python3 -m test.ci_system.minimax_amd_local_eval_config \
+            --config "$eval_config" --model "$MINIMAX_MODEL_PATH" \
+            --output /workspace/minimax-local-eval.yaml
+        cp /workspace/minimax-local-eval.* /results/
+        eval_config=minimax-local-eval.yaml
+    fi
     if [[ "$MINIMAX_TP" == 4 ]]; then
         python3 test/ci_system/pipeline.py execute \
             --config test/ci/ut/ut-minimax-m3.1-amd.yaml \
@@ -86,7 +96,7 @@ docker run --rm --network host --name "$container" --device /dev/kfd --device /d
             --result-json /results/ut-pipeline-result.json
     fi
     python3 test/ci_system/pipeline.py execute \
-        --config test/ci/eval/minimax-m3.1-mxfp8-nvfp4-evalscope-gsm8k-amd.yaml \
+        --config "$eval_config" \
         --runner "amd-mi35x-${MINIMAX_TP}gpu-test" \
         --skip-stage install --skip-stage eval.install \
         --result-json /results/eval-pipeline-result.json
