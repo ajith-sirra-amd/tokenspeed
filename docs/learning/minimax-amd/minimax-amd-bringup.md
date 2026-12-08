@@ -121,6 +121,54 @@ The fork-only benchmark harness is recorded at
 `80c0a4028a5f17d9756c92bc889a43aab663a252`. These MI350X decode-graph results
 are separate from the earlier MI355X measurements with prefill graphs below.
 
+### MI350X decode optimization experiment
+
+The separate experiment branch changes the gfx950 MXFP8 decode matrix tiles
+and distributes sparse-index work using the visible sequence length. Think of
+the second change as dividing the books actually on a shelf among workers,
+instead of dividing the shelf's maximum capacity and leaving some workers
+without books. It keeps the fixed launch layout needed for graph replay.
+
+The [decode benchmark](https://github.com/ajith-sirra-amd/tokenspeed/actions/runs/48047695970)
+compares source `63a7c417ebcc0f1fb26ad1d3871fc473a4fc6a20` with the
+[baseline](https://github.com/ajith-sirra-amd/tokenspeed/actions/runs/48003523018)
+at `4b70d7fbf7cdafd72334273bfb85fa3f5b44d622`. Both use MI350X TP4, FP8 main
+K/V, BF16 index keys, MXFP8 experts, PF1024, prefill/decode graphs and real
+DSpark acceptance with three draft tokens. The stock EvalScope client submits
+fixed 8K/1K requests for 300 seconds per concurrency, then drains them, with a
+69.995% shared prefix. Server commands, client commands and image IDs match.
+
+| Concurrency | Before output tokens/s | After output tokens/s | Observed change | Mean accepted length, before → after |
+| --- | ---: | ---: | ---: | ---: |
+| C8 | 1027.14 | 1141.18 | +11.10% | 2.993 → 3.107 |
+| C64 | 2359.07 | 2406.16 | +2.00% | 3.102 → 3.053 |
+
+These are totals across four GPUs. The candidate completed 339 requests at
+C8 and 749 at C64, with zero failures and exact 8,192/1,024 token lengths.
+The run also passed 64 kernel/model tests. Baseline files whose upload had
+failed were recovered with source checks and all 113 file hashes verified.
+
+This is one before/after measurement. In particular, the small C64 difference
+needs repetition. Accepted length means output tokens per speculative verify
+round, including the bonus token. Its per-point changes prevent treating the
+whole throughput difference as an isolated kernel speedup. Whole-run means
+were almost identical, but hid that C8 increased while C64 decreased. A test
+with speculation disabled is a useful additional control; it must cover the
+matrix shapes affected by the tuning, not just repeat the concurrency labels.
+
+The combined decode source already passed full GSM8K in
+[run 47999938302](https://github.com/ajith-sirra-amd/tokenspeed/actions/runs/47999938302):
+1,274/1,319 strict matches (96.588%). Saved answers independently reproduce
+that score. Those older lm-eval prompts differ from the standard EvalScope
+qualification above. This experiment uses an earlier source/dependency stack
+than the public PR qualification; its results do not update the public PR's
+MI355X performance claim.
+
+The next candidate, `minimax-amd-decode-fp8-index`, adds the separately tested
+FP8 index storage to these decode changes. It needs its own TP4/TP8 serving,
+full accuracy and throughput qualification. The existing support PRs remain
+separate from these experiments.
+
 ## Source revisions
 
 These long identifiers are version fingerprints, like the edition number of a
