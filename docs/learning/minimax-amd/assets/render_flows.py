@@ -24,6 +24,7 @@ Run: python docs/learning/minimax-amd/assets/render_flows.py
 Pipeline card heights come from wrapped text measurements. Every card checks
 that its label fits before drawing.
 These are teaching sequences, not measured GPU timelines.
+Still diagrams use a compact 480-pixel width; animations retain 640 pixels.
 """
 
 from pathlib import Path
@@ -104,6 +105,10 @@ def arrow(draw, points, color=LINE):
 
 
 def save(name, poster, frames):
+    poster = poster.resize(
+        (480, round(poster.height * 480 / poster.width)), Image.Resampling.LANCZOS
+    )
+    poster = poster.quantize(colors=256, method=Image.Quantize.MEDIANCUT)
     poster.save(OUT / f"{name}.png", optimize=True)
     if frames:
         frames[0].save(
