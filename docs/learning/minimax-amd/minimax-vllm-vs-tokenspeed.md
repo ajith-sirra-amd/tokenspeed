@@ -260,9 +260,12 @@ new implementation work.
 
 ## 9. MI355X support and NVIDIA isolation
 
-The AMD provider targets **gfx950**, shared by MI350X and MI355X. Earlier MI355X
-TP4/TP8 checks and full GSM8K passed. Fresh validation of the refreshed source
-is MI350X TP8; there is no new MI355X validation for that refreshed source here.
+The AMD provider targets **gfx950**, shared by MI350X and MI355X. The current
+combined runtime/kernel/setup implementations have now passed full MI355X
+GSM8K at TP4 and TP8. See the
+[current validation and timing table](minimax-amd-bringup.md#current-mi355x-validation).
+The source audit below and its older serving checks remain tied to their
+recorded revisions; the new accuracy runs do not remeasure fixed-length speed.
 
 - [#4305](https://github.com/lightseekorg/tokenspeed/pull/4305) fixes attention
   configuration in shared code, so it applies on NVIDIA as well.
@@ -279,11 +282,12 @@ isolation is established; an NVIDIA GPU regression pass is not.**
 
 ## 10. What the evidence proves
 
-The fresh [MI350X TP8 run](https://github.com/ajith-sirra-amd/tokenspeed/actions/runs/47753581538)
+The earlier [MI350X TP8 run](https://github.com/ajith-sirra-amd/tokenspeed/actions/runs/47753581538)
 passed 64 kernel/model tests, 3 chat-answer checks and 8 serving checks, including
 prefix reuse, streaming, rejection, disconnect recovery and prefill graph replay.
-Earlier full MI355X GSM8K covered all 1319 questions at TP4 and TP8. Those accuracy
-results use an earlier upstream base and were not repeated in the fresh run.
+Current MI355X qualification covers all 1,319 GSM8K questions: TP4 scored
+97.195% and TP8 96.588%. It validates the combined public PR implementations;
+it does not establish the performance of separate experimental optimizations.
 
 Keep four claims separate:
 

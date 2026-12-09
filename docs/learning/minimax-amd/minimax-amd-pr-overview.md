@@ -10,14 +10,18 @@ using eight.**
 **Before:** TokenSpeed had a shared testing system and NVIDIA MiniMax test
 configurations, but lacked these MiniMax AMD checks.
 
-**What we added:** AMD kernel/model tests and a full GSM8K accuracy test using
-the existing testing system. GSM8K is a set of **1,319 maths questions**. The
-accuracy test covers TP4 and TP8 and requires at least **95%** correct answers.
-Unit tests run on code changes; the full accuracy test runs after merge or
-when explicitly requested.
+**What we added:** AMD kernel/model tests, a full GSM8K accuracy test and a
+TP4 speed check using the existing testing system. GSM8K is a set of
+**1,319 maths questions**. The accuracy test covers TP4 and TP8 and requires
+at least **95%** correct answers. The speed check uses fixed 8K input/1K output
+at 8 and 64 concurrent requests, with about 70% shared-prefix reuse. It flags
+speed below 90% of the initial MI350X reference. Unit tests run on code changes;
+accuracy and speed checks run after merge or when explicitly requested.
 
 **Why it helps:** Future changes can be checked for broken AMD support.
 Think of this PR as the inspection checklist for the other changes.
+The speed gate and conventional `ut-runtime-*` task name are new CI wiring:
+local checks passed, but they have not had a fresh GPU run yet.
 
 ## [#4305 — Give attention components the right settings](https://github.com/lightseekorg/tokenspeed/pull/4305)
 

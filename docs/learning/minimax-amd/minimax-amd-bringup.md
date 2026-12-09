@@ -32,7 +32,8 @@ For the plain-language version, read
 - [#4366](https://github.com/lightseekorg/tokenspeed/pull/4366): shared HIP/HSA
   library setup and the HIP build of memory saver, extracted from #4306.
 - [#4304](https://github.com/lightseekorg/tokenspeed/pull/4304): CI only, dependent
-  on the support and AMD setup PRs. Its five-file diff uses declarative YAMLs,
+  on the support and AMD setup PRs. Its declarative YAMLs cover unit tests,
+  full accuracy and TP4 fixed-length performance, using
   shared runner labels, `pipeline.py`, the existing dispatcher and EvalScope. The custom
   workflow and duplicated runtime changes were removed.
 
@@ -61,6 +62,28 @@ manually with a 95% accuracy floor. Think of that floor as a smoke alarm for
 regressions, not a target to lower accuracy toward: it leaves at least 1.66
 percentage points below these measured results. The older lm-eval scores
 below use different prompts and do not establish this threshold.
+
+### Current MI355X validation
+
+The combined current runtime, kernel and shared setup implementations passed
+MI355X qualification at revision `39786e7d570f18d7949c2f5751a28814c72e3036`.
+
+| Configuration | Full GSM8K | Evaluation time | Mean request latency | Output tokens |
+| --- | ---: | ---: | ---: | ---: |
+| [TP4](https://github.com/ajith-sirra-amd/tokenspeed/actions/runs/48087108138) | 1282/1319 (97.195%) | 279.43 s | 6.427 s | 261,294 |
+| [TP8](https://github.com/ajith-sirra-amd/tokenspeed/actions/runs/48092856102) | 1274/1319 (96.588%) | 195.28 s | 7.428 s | 251,684 |
+
+TP4 also passed 30 kernel and 35 runtime/model tests, with one expected
+NVIDIA-only skip. Both runs passed the 95% gate and completed cleanup.
+The configuration uses BF16 KV, target-only decoding, Triton attention,
+AITER experts and decode graphs; prefill graphs are disabled. EvalScope 1.11.1
+uses four-shot prompts, greedy decoding, batch size 64 and a 16,384-token cap.
+
+Evaluation time excludes server setup and includes evaluator work. Answers
+have different lengths, so these timings do not measure fixed-length throughput
+or prove that TP8 is faster than TP4. Fresh MI355X fixed-length throughput for
+this PR combination remains unmeasured. The new performance CI task and unit
+task rename came afterward and have local validation only.
 
 ### Checking the hardware-admission cleanup
 
