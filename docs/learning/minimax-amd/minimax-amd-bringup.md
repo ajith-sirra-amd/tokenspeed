@@ -22,6 +22,9 @@ version was inspected, what passed, and how to reproduce its settings.
 
 ## Current PR structure
 
+For the plain-language version, read
+[what each of the four PRs changes](minimax-amd-pr-overview.md).
+
 - [#4305](https://github.com/lightseekorg/tokenspeed/pull/4305): the shared MSA
   dense-leaf configuration fix.
 - [#4306](https://github.com/lightseekorg/tokenspeed/pull/4306): AMD model/kernel

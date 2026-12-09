@@ -6,7 +6,8 @@ knowledge to MiniMax; it changes how efficiently the model serves users.
 
 Start here, then read [vLLM versus TS](minimax-vllm-vs-tokenspeed.md) for the
 implementation comparison. Use [validation and reproduction](minimax-amd-bringup.md)
-for commands and test evidence. There are three learning documents.
+for commands and test evidence. The fourth document is a short
+[before-and-after explanation of the four PRs](minimax-amd-pr-overview.md).
 
 ## Reading map
 
