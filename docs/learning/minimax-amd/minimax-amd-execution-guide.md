@@ -9,6 +9,12 @@ implementation comparison. Use [validation and reproduction](minimax-amd-bringup
 for commands and test evidence. The fourth document is a short
 [before-and-after explanation of the four PRs](minimax-amd-pr-overview.md).
 
+**Reading after a long break?** Follow the pictures and the short **math reminders**
+first. Each animated flow has a still version; expand **Play the flow** to watch,
+then collapse it to hide the motion. Blue highlights the stage being explained.
+The animations show logical steps, not measured GPU timings or kernel boundaries.
+Open an image on its own if you want a larger view.
+
 ## Reading map
 
 1. [Meet the model](#1-meet-minimax-m31-flash)
@@ -116,30 +122,23 @@ An **embedding table** first turns token IDs into vectors. Think of looking up
 an initial worksheet for each token. Every decoder block revises those worksheets
 using the context and its learned weights.
 
-```mermaid
-flowchart TD
-    A[Token IDs] --> B[Embedding: turn IDs into vectors]
-    B --> C[Blocks 1 to 3: sparse attention and dense FFN]
-    C --> D[Blocks 4 to 60: sparse attention and MoE FFN]
-    D --> E[Final normalization]
-    E --> F[Vocabulary projection: score next tokens]
-    F --> G[Sampling: choose the next token]
-```
+![Model flow: embed token IDs, pass through 3 sparse-attention/dense-FFN blocks and 57 sparse-attention/MoE blocks, normalize, score the vocabulary and choose a token.](assets/model-overview.png)
 
 Inside each target block:
 
-```mermaid
-flowchart TD
-    X[Incoming vector] --> N1[Normalize]
-    N1 --> A[Attention: bring in context]
-    X --> R1[Add the incoming vector back]
-    A --> R1
-    R1 --> N2[Normalize again]
-    N2 --> F[FFN: dense network or selected experts]
-    R1 --> R2[Add the earlier vector back]
-    F --> R2
-    R2 --> Y[Continue to the next block]
-```
+![Decoder block: attention updates x, add the original x to get h, the FFN updates h, then add h back to get y. Side arrows carry the residual vectors around the calculations.](assets/decoder-block.png)
+
+<details>
+<summary>Play the flow: one token's vector through a decoder block</summary>
+
+![Six-stage animation highlighting the incoming vector, attention, first residual addition, FFN, second residual addition and next block.](assets/decoder-block.gif)
+
+</details>
+
+> **Math reminder — keep the draft, add the revision.**
+> `h = x + attention_update`, then `y = h + FFN_update`.
+> For one made-up coordinate: `10 + 2 = 12`, then `12 + (-1) = 11`.
+> The real operations update all 6144 coordinates. `Norm` means normalization.
 
 The additions are **residual connections**. Imagine adding revisions to a draft
 instead of discarding the draft at every step. Earlier information has a direct
@@ -149,6 +148,10 @@ route forward.
 the next processing step. RMSNorm scales a vector using its root-mean-square
 value. Gemma-style RMSNorm uses a learned `1 + weight` scale. Unlike LayerNorm,
 it does not subtract the vector's mean.
+
+> **Tiny RMSNorm example:** `RMS([3, 4]) = sqrt((9 + 16) / 2) ≈ 3.54`.
+> Dividing by that gives approximately `[0.85, 1.13]`. This toy calculation
+> leaves out the small numerical epsilon and learned scale; it shows the rescaling.
 
 The diagram shows the mathematics. An implementation may combine an addition,
 normalization and cross-GPU communication into one **kernel**, meaning a function
@@ -207,6 +210,29 @@ There are `57 x 128 = 7296` routed expert instances and 57 shared instances.
 A token uses four routed experts **in each MoE block**, not four across the
 whole model. A batch of many tokens may collectively use many more experts.
 
+![MoE example: the router selects four blue squares from 128 stored routed experts; one shared expert also runs, and their outputs are combined.](assets/expert-routing.png)
+
+<details>
+<summary>Play the flow: choose experts, compute, combine</summary>
+
+![Animation showing the token vector arriving, the router scoring 128 experts, four being selected, four plus the shared expert computing, and their outputs being combined.](assets/expert-routing.gif)
+
+The highlighted expert IDs are illustrative. The model learns which experts
+to choose for each token and block. The stages do not imply that routed and
+shared expert kernels must execute serially.
+
+</details>
+
+> **Math reminder — mix contributions, rather than choosing one answer.**
+> Suppose the four normalized routing weights are `[0.4, 0.3, 0.2, 0.1]` and
+> one coordinate of their outputs is `[10, 20, 30, 40]`.
+> The weighted sum is `4 + 6 + 6 + 4 = 20`.
+> MiniMax's routed scale is 2: `2 × 20 = 40`. If the shared output is 3,
+> the combined FFN output is `40 + 3 = 43`, before the residual addition.
+
+These are invented scalar values to show the operation. The real outputs are
+vectors. The shared expert is added separately; it is not a fifth top-4 weight.
+
 <details>
 <summary>Optional: the exact routing and activation rules</summary>
 
@@ -253,6 +279,12 @@ included within that budget. Different groups can choose different blocks.
 indexer still searches the visible context; future tokens may choose different
 blocks. MSA reduces expensive main attention work, but does not make all
 long-context computation and cache storage constant-sized.
+
+> **Math reminder — choose pages, then read them.**
+> A 128K context contains `131072 / 128 = 1024` blocks.
+> Reading 16 selected blocks means at most `16 × 128 = 2048` positions per
+> query/group before masking. The indexer still searches the context, so this
+> does not promise a 64× end-to-end speedup.
 
 **Grouped-query attention (GQA)** is like several readers sharing a reference
 file. MiniMax has 64 query heads and 4 KV heads: 16 query heads share each KV
@@ -388,15 +420,27 @@ the selected batch of token positions.
 5. TS streams text back. Finished or cancelled requests retire; reusable prefix
    blocks may remain cached while active request resources are released.
 
-```mermaid
-flowchart LR
-    A[Receive and tokenize] --> B[Choose next batch]
-    B --> C[Run model on GPUs]
-    C --> D[Choose tokens and stream text]
-    D --> E{Finished?}
-    E -->|No| B
-    E -->|Yes| F[Retire request]
-```
+![Serving flow: match the prompt prefix, prefill uncached positions, choose and stream a token, then loop between decode and token selection until stopping. The right exit releases the request.](assets/serving-loop.png)
+
+<details>
+<summary>Play the flow: prefill once, decode repeatedly</summary>
+
+![Animation following prefix lookup and prefill, then two trips around the decode/token-selection loop before the request finishes.](assets/serving-loop.gif)
+
+</details>
+
+The scheduler assembles each round across active requests; this picture follows
+one request. Prefill can run in several chunks. Its final scores select the
+first output token. A later decode pass processes that emitted token, reuses
+cached earlier keys/values and produces scores for the next token. This is
+ordinary target-only decoding; speculation can accept several tokens per round.
+
+> **Math reminder — reuse the opening, calculate the rest.**
+> If an 8192-token prompt has 5734 reusable prefix tokens, then
+> `8192 − 5734 = 2458` prompt positions need new prefill work.
+> `5734 / 8192 ≈ 70%` is the reusable fraction, not a promised 70% latency cut.
+> Later attention still reads cached context. Real cache matching is also
+> constrained by block boundaries; this is an idealized example.
 
 **Batching** is cooking for several diners in one round. It can use the equipment
 more efficiently, while each diner still has an independent request.
@@ -450,6 +494,13 @@ and idle gaps.
 
 More concurrency can raise total throughput while increasing an individual
 user's wait. Both can happen together.
+
+> **Math reminder — distinguish one person's speed from the whole server.**
+> A steady `20 ms/token` means `1000 / 20 = 50 tokens/s` per user.
+> With 8 users decoding at that rate, the ideal steady total is
+> `8 × 50 = 400 tokens/s`, or `400 / 4 = 100 tokens/s/GPU` on TP4.
+> A complete benchmark also includes prefill, uneven finishes and drain,
+> so its measured average can be lower. These are teaching numbers.
 
 An earlier MI355X TP4/full-graph C64 run produced **1885.2177 output tokens/s**,
 or **471.3044 per GPU**. SA's TP4 C64 reference reports **3150.1185 total**,
