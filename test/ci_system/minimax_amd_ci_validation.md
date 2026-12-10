@@ -1,7 +1,7 @@
 # Review-fix validation on AMD
 
 This fork-only branch combines the corrected #4304, #4305, #4306 and #4366
-sources on upstream ee692f97c. It builds the current AMD Dockerfile, including
+sources on upstream 61706c25d, including the resolved #4306 merge. It builds the current AMD Dockerfile, including
 the source HIP memory-saver rebuild, then installs the pinned optional AITER
 provider. Existing dependency/runtime images are not substituted.
 
