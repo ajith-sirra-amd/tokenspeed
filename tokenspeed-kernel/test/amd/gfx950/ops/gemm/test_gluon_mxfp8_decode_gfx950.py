@@ -143,7 +143,8 @@ def test_row_count_does_not_recompile(n: int, k: int) -> None:
 
 @pytest.mark.parametrize(
     "m,n,k",
-    [(12, 1152, 5120)] + [(m, n, k) for n, k in _MINIMAX_SHAPES for m in (24, 192)],
+    [(12, 1152, 5120)]
+    + [(m, n, k) for n, k in _MINIMAX_SHAPES for m in (24, 33, 64, 192)],
 )
 def test_hip_graph_replay_keeps_counters_zeroed(m: int, n: int, k: int) -> None:
     # A captured split-K launch gets counters zeroed outside the graph; every
@@ -236,7 +237,7 @@ def _check_minimax_release_resume() -> None:
     set_scratch_region(region)
     # Increasing M grows the split partials and arrival state. A later smaller
     # call also exercises buffers retained by earlier launches.
-    for m in (17, 129, 256, 24):
+    for m in (17, 33, 64, 129, 256, 48, 24):
         with region():
             operands = _operands(m, 2560, 6144)
             out = torch.empty((m, 2560), device="cuda", dtype=torch.bfloat16)
@@ -276,7 +277,7 @@ def test_minimax_release_resume() -> None:
     import sys
     from pathlib import Path
 
-    import torch_memory_saver
+    torch_memory_saver = pytest.importorskip("torch_memory_saver")
 
     source = (
         "import sys, runpy; "

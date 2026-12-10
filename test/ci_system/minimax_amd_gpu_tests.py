@@ -385,7 +385,7 @@ def main() -> None:
                 ],
             ),
         ]
-    if args.phase == "paths":
+    if args.phase in ("paths", "benchmark", "accuracy"):
         # Both kernel changes must pass their direct regressions before the
         # combined implementation reaches full-model serving checks.
         suites += [

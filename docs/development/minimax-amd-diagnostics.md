@@ -1,5 +1,19 @@
 # MiniMax AMD execution diagnostics
 
+## M64 serving experiment
+
+The `minimax-mi355x-gemm64-serving` branch adds four measured UE8M0 projection
+tile settings for the 64-row decode bucket. The isolated probe covers all four
+MiniMax TP4 shapes with an FP32 reference, changed-input graph replay, split-K
+counter checks and at least 512 MiB of rotating weights. It also measured M128;
+those settings are deferred so this serving comparison isolates the M64 change.
+
+Before `benchmark` and `accuracy`, the workflow runs the full decode-GEMM
+regression suite, including the M33/M64 bucket boundaries, repeated graph replay,
+and memory release/resume after scratch growth. The fixed 8K/1K C32/C64 workload
+and parent settings are unchanged. Kernel timings alone do not establish a
+serving throughput improvement.
+
 The `minimax-amd-decode-benchmark` branch measures those combined decode
 changes with the existing fixed 8K/1K client at TP4, C8/C64 and a 70% shared
 prefix. It first recovers the completed baseline run `48003523018`, whose
