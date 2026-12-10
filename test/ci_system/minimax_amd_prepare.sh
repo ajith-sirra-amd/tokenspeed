@@ -61,6 +61,10 @@ docker run --rm --network host --name "$container" --device /dev/kfd --device /d
     --mount "type=bind,src=$HF_HUB_CACHE,dst=$HF_HUB_CACHE,readonly" \
     -e HF_HUB_CACHE -e MINIMAX_MODEL_PATH -e MINIMAX_TP -e PYTHONUNBUFFERED=1 \
     --entrypoint bash "$image" -euo pipefail -c '
+    # The checkpoint mount is read-only; tokenizer and dataset downloads need
+    # a writable cache. Model weights still load from MINIMAX_MODEL_PATH.
+    export HF_HOME=/tmp/minimax-hf-cache
+    export HF_HUB_CACHE=$HF_HOME/hub
     cleanup_results() {
         cp -a .ci-artifacts /results/ci-artifacts 2>/dev/null || true
         cp -a outputs /results/evalscope-outputs 2>/dev/null || true
