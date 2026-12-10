@@ -18,7 +18,12 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Capture prefill and decode kernels while reading a 128K cached prefix."""
+"""Profile 8K/1K C64 with the benchmark's 5,734-token shared prefix.
+
+This experiment matches token lengths, prefix reuse and serving limits to the
+fixed-length benchmark. Its seeded token-ID prompts are a separate diagnostic
+dataset; profiled request timings are not benchmark throughput.
+"""
 
 from __future__ import annotations
 
@@ -270,9 +275,9 @@ def profile_server(
         set(tokenizer.get_vocab().values()) - set(tokenizer.all_special_ids)
     )
     rng = random.Random(42)
-    prefix_tokens = 131072
-    input_tokens = prefix_tokens + 1024
-    profile_output_tokens = 64
+    prefix_tokens = 5734
+    input_tokens = 8192
+    profile_output_tokens = 1024
     prefix = rng.choices(allowed, k=prefix_tokens)
     plan = {
         "hardware": hardware,
@@ -282,7 +287,7 @@ def profile_server(
         "shared_prefix_tokens": prefix_tokens,
         "profiler": "proton+cpu",
         "profile_output_tokens": profile_output_tokens,
-        "scope": "12 prefill and 12 decode forwards reading a 128K shared prefix; long-context kernel diagnostic, not benchmark throughput.",
+        "scope": "12 prefill and 12 decode forwards at 8K/1K C64 with a 5734-token shared prefix; kernel diagnostic, not benchmark throughput.",
     }
     (output / "profile-workload.json").write_text(json.dumps(plan, indent=2))
 
