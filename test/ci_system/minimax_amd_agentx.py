@@ -18,7 +18,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Run the stock AgentX client with an audited full public trace corpus."""
+"""Run AgentX with an audited corpus and recorded worker-initialization repair."""
 
 from __future__ import annotations
 
@@ -366,7 +366,7 @@ def summarize_report(report: dict, *, tp: int, requested_seconds: int) -> dict:
     if tp not in (4, 8) or requests != int(requests) or errors != int(errors):
         raise ValueError("Invalid GPU or request count")
     return {
-        "scope": "Stock AgentX full public trace replay; inspect precision, cache and speculative acceptance before comparing servers",
+        "scope": "AgentX 1.0.14 full public trace replay with recorded worker cache initialization repair; inspect precision, cache and speculative acceptance before comparing servers",
         "tp": tp,
         "concurrency": CONCURRENCY,
         "requested_seconds": requested_seconds,

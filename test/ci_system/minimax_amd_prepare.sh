@@ -213,7 +213,12 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
         if [[ "$BRINGUP_PHASE" == agentic ]]; then
             python3 -m venv /runner-env/agentx/client
             PIP_CONFIG_FILE=/dev/null PIP_INDEX_URL=https://pypi.org/simple PIP_EXTRA_INDEX_URL= \
-                timeout 900 /runner-env/agentx/client/bin/python -m pip install "agentx-harness==1.0.14"
+                timeout 900 /runner-env/agentx/client/bin/python -m pip install "agentx-harness==1.0.14" "pytest>=9"
+            /runner-env/agentx/client/bin/python -m test.ci_system.minimax_amd_agentx_client \
+                --output /results/agentic-client-repair.json
+            /runner-env/agentx/client/bin/python -m pytest -q \
+                test/ci_system/test_minimax_amd_agentx_client.py \
+                --junitxml=/results/agentx-client-preflight.xml
             /runner-env/agentx/client/bin/python -m pip freeze > /results/client-packages.txt
             /runner-env/agentx/client/bin/agentx profile --help > /results/client-help.txt
             HF_HOME=/runner-env/agentx/hf HF_HUB_CACHE=/runner-env/agentx/hf/hub \
