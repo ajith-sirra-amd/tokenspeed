@@ -1,5 +1,19 @@
 # MiniMax AMD execution diagnostics
 
+## M64/M128 GEMM experiment
+
+The `minimax-amd-gemm-m64-m128-probe` branch measures existing gfx950 MXFP8
+decode tiles at 64 and 128 activation rows, which were absent from the first
+M32/M256 sweep. `gemm_tune` runs the four TP4 projection shapes with rotating
+weights of at least 512 MiB and five samples per candidate. Graph replay changes
+activation values and scales, compares against an FP32 reference, and checks
+that split-K counters reset. Reports must cover every shape and candidate.
+
+Serving dispatch and arithmetic stay unchanged. This is a tuning experiment,
+not the scaled-FP8 arithmetic change in upstream #4455, and kernel timings are
+not serving throughput. Any selected setting requires a fresh matched serving
+comparison and accuracy qualification before integration.
+
 The `minimax-amd-decode-benchmark` branch measures those combined decode
 changes with the existing fixed 8K/1K client at TP4, C8/C64 and a 70% shared
 prefix. It first recovers the completed baseline run `48003523018`, whose

@@ -166,14 +166,70 @@ def run_case(
     }
 
 
+def validate_report(report, *, source_sha, tp, rows):
+    """Require exact shape coverage, correctness and reproducible timings."""
+    if not (
+        report["passed"] is True
+        and report["source_sha"] == source_sha
+        and report["tp"] == tp
+        and report["rows"] == list(rows)
+        and report["mode"] == "tune"
+        and "MI355" in report["device"]
+    ):
+        raise ValueError("GEMM probe identity or mode mismatch")
+    expected = {
+        (name, m, n, k) for name, (n, k) in projection_shapes(tp).items() for m in rows
+    }
+    seen = set()
+    for case in report["results"]:
+        identity = (case["projection"], *case["shape"])
+        if identity in seen or identity not in expected or case["passed"] is not True:
+            raise ValueError("Missing, repeated or failed GEMM shape")
+        seen.add(identity)
+        m, n, k = case["shape"]
+        weight_bytes = n * k + n * (k // 32)
+        if not (
+            case["rotations"] > 0
+            and case["weight_rotation_bytes"] == case["rotations"] * weight_bytes
+            and case["weight_rotation_bytes"] >= 512 * 1024**2
+        ):
+            raise ValueError("Insufficient or inconsistent weight rotation")
+        candidates = case["candidates"]
+        baselines = [c for c in candidates if c["baseline"] is True]
+        if len(baselines) != 1:
+            raise ValueError("Expected one baseline per shape")
+        expected_configs = candidate_configs(m, k, tuple(baselines[0]["config"]))
+        if [tuple(c["config"]) for c in candidates] != expected_configs:
+            raise ValueError("Candidate coverage is incomplete")
+        for candidate in candidates:
+            samples = candidate["samples_us"]
+            if not (
+                candidate["passed"] is True
+                and len(samples) >= 5
+                and all(math.isfinite(s) and s > 0 for s in samples)
+                and math.isclose(
+                    candidate["median_us"], statistics.median(samples), rel_tol=1e-12
+                )
+            ):
+                raise ValueError("Incorrect candidate or invalid timing evidence")
+    if seen != expected:
+        raise ValueError("GEMM shape coverage is incomplete")
+    return report
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--tp", type=int, choices=(4, 8), required=True)
     parser.add_argument("--mode", choices=("check", "tune"), required=True)
+    parser.add_argument(
+        "--rows", type=int, nargs="+", choices=(16, 32, 64, 128, 256), required=True
+    )
     parser.add_argument("--rotation-mib", type=int, required=True)
     parser.add_argument("--rounds", type=int, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if len(args.rows) != len(set(args.rows)):
+        parser.error("Each row count must be unique")
     if args.rotation_mib < 512 or args.rounds < 5:
         parser.error("Use at least 512 MiB of rotating weights and five timing rounds")
     import torch
@@ -184,6 +240,7 @@ def main() -> None:
     report = {
         "mode": args.mode,
         "tp": args.tp,
+        "rows": args.rows,
         "source_sha": os.environ["GITHUB_SHA"],
         "device": properties.name,
         "torch": torch.__version__,
@@ -194,7 +251,7 @@ def main() -> None:
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     for name, (n, k) in projection_shapes(args.tp).items():
-        for m in (32, 256):
+        for m in args.rows:
             result = run_case(
                 m,
                 n,
@@ -206,6 +263,10 @@ def main() -> None:
             report["results"].append({"projection": name, **result})
             args.output.write_text(json.dumps(report, indent=2) + "\n")
     report["passed"] = True
+    if args.mode == "tune":
+        validate_report(
+            report, source_sha=os.environ["GITHUB_SHA"], tp=args.tp, rows=args.rows
+        )
     args.output.write_text(json.dumps(report, indent=2) + "\n")
 
 

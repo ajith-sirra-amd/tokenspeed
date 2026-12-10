@@ -20,8 +20,13 @@
 
 from __future__ import annotations
 
+import copy
 import math
-from test.ci_system.minimax_amd_gemm_probe import candidate_configs, projection_shapes
+from test.ci_system.minimax_amd_gemm_probe import (
+    candidate_configs,
+    projection_shapes,
+    validate_report,
+)
 
 import pytest
 
@@ -47,7 +52,7 @@ def test_experiment_rejects_uncovered_partitions(tp):
         projection_shapes(tp)
 
 
-@pytest.mark.parametrize("m", [32, 256])
+@pytest.mark.parametrize("m", [32, 64, 128, 256])
 @pytest.mark.parametrize("k", [384, 768, 1024, 2048, 6144])
 def test_candidates_preserve_baseline_and_kernel_pipeline_constraints(m, k):
     baseline = (32, 32, 128, 1, 2, 2, 1, 8)
@@ -58,3 +63,96 @@ def test_candidates_preserve_baseline_and_kernel_pipeline_constraints(m, k):
         tiles = math.ceil(k / bk)
         assert tiles % split == 0
         assert tiles // split >= buffers - 1
+
+
+def complete_report():
+    report = {
+        "passed": True,
+        "source_sha": "expected",
+        "tp": 4,
+        "rows": [64, 128],
+        "mode": "tune",
+        "device": "AMD Instinct MI355X",
+        "results": [],
+    }
+    for name, (n, k) in projection_shapes(4).items():
+        for m in report["rows"]:
+            weight_bytes = n * k + n * (k // 32)
+            rotations = math.ceil(512 * 1024**2 / weight_bytes)
+            configs = candidate_configs(m, k, (32, 32, 128, 1, 2, 2, 1, 8))
+            report["results"].append(
+                {
+                    "projection": name,
+                    "shape": [m, n, k],
+                    "passed": True,
+                    "rotations": rotations,
+                    "weight_rotation_bytes": rotations * weight_bytes,
+                    "candidates": [
+                        {
+                            "config": config,
+                            "baseline": index == 0,
+                            "passed": True,
+                            "samples_us": [5.0, 6.0, 7.0, 8.0, 9.0],
+                            "median_us": 7.0,
+                        }
+                        for index, config in enumerate(configs)
+                    ],
+                }
+            )
+    return report
+
+
+def test_complete_probe_report():
+    report = complete_report()
+    assert (
+        validate_report(report, source_sha="expected", tp=4, rows=[64, 128]) == report
+    )
+
+
+@pytest.mark.parametrize(
+    "corruption",
+    [
+        "sha",
+        "device",
+        "rows",
+        "tp",
+        "mode",
+        "missing",
+        "duplicate",
+        "rotation",
+        "failed",
+        "missing_candidate",
+        "baseline",
+        "nan",
+        "median",
+        "samples",
+    ],
+)
+def test_rejects_incomplete_or_invalid_probe_evidence(corruption):
+    report = copy.deepcopy(complete_report())
+    case = report["results"][0]
+    candidate = case["candidates"][0]
+    if corruption in ("device", "rows", "tp", "mode"):
+        report[corruption] = "wrong"
+    elif corruption == "sha":
+        report["source_sha"] = "wrong"
+    elif corruption == "missing":
+        report["results"].pop()
+    elif corruption == "duplicate":
+        report["results"][-1] = copy.deepcopy(case)
+    elif corruption == "rotation":
+        case["weight_rotation_bytes"] = 1
+    elif corruption == "failed":
+        candidate["passed"] = False
+    elif corruption == "missing_candidate":
+        case["candidates"].pop()
+    elif corruption == "baseline":
+        candidate["baseline"] = False
+    elif corruption == "nan":
+        candidate["samples_us"][0] = float("nan")
+    elif corruption == "median":
+        candidate["median_us"] = 0.01
+    elif corruption == "samples":
+        candidate["samples_us"] = [7.0]
+    with pytest.raises(ValueError):
+        validate_report(report, source_sha="expected", tp=4, rows=[64, 128])
