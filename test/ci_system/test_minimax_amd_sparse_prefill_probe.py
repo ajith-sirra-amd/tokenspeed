@@ -27,6 +27,25 @@ from test.ci_system.minimax_amd_sparse_prefill_probe import case_specs, validate
 import pytest
 
 
+@pytest.mark.parametrize("fp8", [False, True])
+def test_baseline_cache_formats_match_reference(fp8):
+    torch = pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("GPU is required for sparse-prefill kernels")
+    from test.ci_system.minimax_amd_sparse_prefill_probe import (
+        baseline,
+        make_case,
+        reference,
+    )
+
+    case = make_case((3,), (127,), fp8=fp8, seed=17)
+    output = baseline(case)
+    for token in range(3):
+        torch.testing.assert_close(
+            output[token].float(), reference(case, token), atol=0.01, rtol=0.01
+        )
+
+
 def complete_report():
     report = {
         "passed": True,

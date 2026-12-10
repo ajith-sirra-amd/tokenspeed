@@ -95,8 +95,10 @@ def make_case(lengths, prefixes, *, fp8: bool, seed: int):
 
 
 def baseline(case):
+    import torch
     from tokenspeed_kernel.ops.attention.msa.triton import minimax_sparse_attention
 
+    fp8 = case["k"].dtype == torch.float8_e4m3fn
     return minimax_sparse_attention(
         case["q"],
         case["k"],
@@ -108,8 +110,8 @@ def baseline(case):
         cu_seqlens_q=case["cu"],
         prefix_lens=case["prefix"],
         max_query_len=case["max_query_len"],
-        k_scale=case["k_descale"],
-        v_scale=case["v_descale"],
+        k_scale=case["k_descale"] if fp8 else None,
+        v_scale=case["v_descale"] if fp8 else None,
     )
 
 

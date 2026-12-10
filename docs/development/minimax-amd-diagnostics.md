@@ -242,6 +242,9 @@ transport corruption or mismatched cache-write/read scales.
 
 ## Isolated sparse-prefill partition probe
 
+The baseline call supplies cache scales only for FP8. BF16 uses the existing
+unscaled API contract; both formats are checked against an FP32 reference.
+
 On the `minimax-amd-sparse-prefill-probe` experiment branch, the `kernels`
 phase runs `python -m test.ci_system.minimax_amd_sparse_prefill_probe --output
 /results/sparse-prefill-results.json`. This does not register a new serving
