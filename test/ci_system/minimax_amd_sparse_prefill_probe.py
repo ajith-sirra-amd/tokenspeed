@@ -216,10 +216,11 @@ def check_case(name, lengths, prefixes, *, fp8):
             run()
         graph.replay()
         torch.testing.assert_close(got, expected, atol=0.002, rtol=0.02)
-        for seed in (81, 91):
+        for seed, query_scale in ((81, 1.0), (91, 4.0)):
             updated = make_case(lengths, prefixes, fp8=fp8, seed=seed)
             for key in ("q", "k", "v", "selected", "table"):
                 case[key].copy_(updated[key])
+            case["q"].mul_(query_scale)
             graph.replay()
             new_expected = baseline(case)
             torch.testing.assert_close(got, new_expected, atol=0.002, rtol=0.02)
