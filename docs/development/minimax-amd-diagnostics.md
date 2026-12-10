@@ -235,8 +235,8 @@ servers; matching a client command alone does not make these settings equal.
 ### FP8 KV with host-cache and AgentX validation
 
 This experiment selects `--kv-cache-dtype fp8_e4m3` for the target model.
-The MSA index-key cache and bundled block drafter retain BF16. The workflow
-name includes `FP8 KV`; archived server commands identify the actual setting.
+The bundled block drafter retains BF16. Archived server commands and cache
+diagnostics identify the actual target and index-key storage formats.
 The model runtime, kernels and scheduler are unchanged from the FP8 serving
 experiment. Writable AgentX client-cache preparation and explicit host-cache
 IO selection are also available on this branch.
@@ -252,3 +252,19 @@ Keep the public trace corpus, AgentX version, concurrency, measurement duration,
 prefill budget and speculative settings fixed when comparing BF16 and FP8 runs.
 Preserve the complete GSM8K result and distinguish numerical changes from
 transport corruption or mismatched cache-write/read scales.
+
+### DSpark qualification after decode tuning
+
+The workflow title identifies the model, AMD device, TP size, decoding method
+and validation workload. Select `decoding=dspark` to exercise the checkpoint's
+bundled drafter with three draft steps, four verification tokens and real greedy
+acceptance. The M64 decode-GEMM settings remain the same as the target-only
+experiment; changing the decoding input does not apply another kernel patch.
+
+Run serving path checks before full GSM8K. These cover prefix reuse, streaming,
+mixed-length batches, context-limit rejection, cancellation and graph replay.
+The decode-GEMM regression suite runs before serving. Retain the raw DSpark
+metrics and independently check that draft/verify work occurred and that the
+saved acceptance counts agree with the counters. Do not enable synthetic
+acceptance for accuracy. Measure throughput only after these checks pass;
+fixed-length results remain separate from agentic replay.
