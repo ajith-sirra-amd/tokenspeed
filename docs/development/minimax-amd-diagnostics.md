@@ -249,6 +249,9 @@ implementation. The experiment divides the selected-block loop into 1, 2, 4,
 or 8 partitions and merges their normalized outputs with log-normalizer weights.
 It reuses the existing sparse attention math; block selection stays unchanged.
 
+The timed cases include the (410, 614)-token ragged batch with prefixes
+(7782, 5734), observed in the captured 8K workload.
+
 BF16 and FP8 KV checks cover ragged batches, empty requests, causal page
 boundaries, padded selected slots, independent FP32 attention references, and
 captured graphs replayed after input and page-table changes. Fully empty selected
