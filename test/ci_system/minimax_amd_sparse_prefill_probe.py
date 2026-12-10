@@ -160,13 +160,13 @@ def reference(case, token):
     positions = logical[:, None] * 128 + torch.arange(128, device="cuda")
     mask = positions.flatten() <= position
     k = (
-        (case["k"][physical].float() * case["k_descale"])
+        (case["k"].float()[physical] * case["k_descale"])
         .bfloat16()
         .float()
         .reshape(-1, 128)[mask]
     )
     v = (
-        (case["v"][physical].float() * case["v_descale"])
+        (case["v"].float()[physical] * case["v_descale"])
         .bfloat16()
         .float()
         .reshape(-1, 128)[mask]
