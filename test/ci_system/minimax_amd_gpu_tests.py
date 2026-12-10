@@ -245,6 +245,29 @@ def main() -> None:
             else 1
         ),
     )
+    if args.phase == "kernels":
+        environment = dict(os.environ)
+        environment.update(
+            ROCR_VISIBLE_DEVICES=str(eligible[0]),
+            HIP_VISIBLE_DEVICES="0",
+            CUDA_VISIBLE_DEVICES="0",
+        )
+        with (args.output / "sparse-prefill-probe.log").open("w") as log:
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "test.ci_system.minimax_amd_sparse_prefill_probe",
+                    "--output",
+                    str(args.output / "sparse-prefill-results.json"),
+                ],
+                env=environment,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                check=True,
+                timeout=1800,
+            )
+        return
     if args.phase in ("gemm_check", "gemm_tune"):
         mode = "check" if args.phase == "gemm_check" else "tune"
         environment = dict(os.environ)

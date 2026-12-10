@@ -238,3 +238,21 @@ Keep the public trace corpus, AgentX version, concurrency, measurement duration,
 prefill budget and speculative settings fixed when comparing BF16 and FP8 runs.
 Preserve the complete GSM8K result and distinguish numerical changes from
 transport corruption or mismatched cache-write/read scales.
+
+
+## Isolated sparse-prefill partition probe
+
+On the `minimax-amd-sparse-prefill-probe` experiment branch, the `kernels`
+phase runs `python -m test.ci_system.minimax_amd_sparse_prefill_probe --output
+/results/sparse-prefill-results.json`. This does not register a new serving
+implementation. The experiment divides the selected-block loop into 1, 2, 4,
+or 8 partitions and merges their normalized outputs with log-normalizer weights.
+It reuses the existing sparse attention math; block selection stays unchanged.
+
+BF16 and FP8 KV checks cover ragged batches, empty requests, causal page
+boundaries, padded selected slots, independent FP32 attention references, and
+captured graphs replayed after input and page-table changes. Fully empty selected
+rows return zero. Timing includes the partition and merge launches, uses six
+alternating baseline/candidate samples, and rotates more than 512 MiB of
+allocated KV. Sparse reads touch a subset of that allocation. These measurements
+are per-kernel diagnostics, not serving throughput or accuracy qualification.
