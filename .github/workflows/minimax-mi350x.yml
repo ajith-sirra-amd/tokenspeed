@@ -1,5 +1,5 @@
 name: MiniMax AMD validation
-run-name: MiniMax-M3.1 | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | TP${{ inputs.tp }} tuned ${{ inputs.decoding }} | ${{ inputs.phase == 'profile' && '8K-1K C64 profile' || inputs.phase }}
+run-name: MiniMax-M3.1 | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | TP${{ inputs.tp }} baseline ${{ inputs.decoding }} | ${{ inputs.phase == 'profile' && '8K-1K C64 profile' || inputs.phase }}
 
 on:
   workflow_dispatch:
