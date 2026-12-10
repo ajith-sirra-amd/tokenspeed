@@ -13,3 +13,8 @@ in the performance command still uses its pinned Hub revision.
 
 The setup tests include CPU checks of MI450 SDK discovery, not execution on
 an MI450 simulator. Artifact results and cleanup must pass before continuing.
+
+The refreshed source includes the explicit `routing_staged=False` test calls
+required by the upstream MoE API. The previous TP4 run stopped at those
+call-site errors before benchmark or GSM8K execution. All four current public
+PR heads are recorded in `minimax_amd_pr_heads.json`.
