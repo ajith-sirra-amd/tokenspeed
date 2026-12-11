@@ -62,7 +62,8 @@ def _load_index_key(
             tl.float8e4nv, bitcast=True
         )
         return _e2m1_decode(code) * sf.to(tl.float32)
-    return tl.load(base + channels * stride_d)
+    else:
+        return tl.load(base + channels * stride_d)
 
 
 @triton.jit
