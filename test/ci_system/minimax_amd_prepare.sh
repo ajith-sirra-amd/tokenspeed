@@ -41,7 +41,7 @@ image=${MINIMAX_IMAGE:-lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14
 image_id=$(docker image inspect "$image" --format '{{.Id}}')
 docker image inspect "$image_id" --format '{{json .RepoDigests}}' > "$result_dir/base-image-digests.json"
 base_image_id="$image_id"
-if [[ "$phase" == runtime || "$phase" == smoke || "$phase" == accuracy || "$phase" == benchmark || "$phase" == paths || "$phase" == profile || "$phase" == long_context || "$phase" == agentic_paths || "$phase" == agentic ]]; then
+if [[ "$MINIMAX_DECODING" == dspark_sa || "$phase" == runtime || "$phase" == smoke || "$phase" == accuracy || "$phase" == benchmark || "$phase" == paths || "$phase" == profile || "$phase" == long_context || "$phase" == agentic_paths || "$phase" == agentic ]]; then
     # Add CPU build headers without replacing the selected ROCm/Torch stack.
     read -r dockerfile_hash _ < <(sha256sum test/ci_system/minimax_amd_runtime.Dockerfile)
     source_image="ts-minimax-source:${base_image_id#sha256:}"
@@ -135,7 +135,7 @@ download_status() {
 environment_dir="$RUNNER_WORKSPACE/.minimax-env-${base_image_id#sha256:}"
 mkdir -p "$environment_dir"
 source_mount=()
-if [[ "$phase" == runtime || "$phase" == smoke || "$phase" == accuracy || "$phase" == benchmark || "$phase" == paths || "$phase" == profile || "$phase" == long_context || "$phase" == agentic_paths || "$phase" == agentic ]]; then
+if [[ "$MINIMAX_DECODING" == dspark_sa || "$phase" == runtime || "$phase" == smoke || "$phase" == accuracy || "$phase" == benchmark || "$phase" == paths || "$phase" == profile || "$phase" == long_context || "$phase" == agentic_paths || "$phase" == agentic ]]; then
     snapshot_dir="$environment_dir/source-$GITHUB_SHA"
     mkdir -p "$snapshot_dir"
     git archive HEAD | tar -xf - -C "$snapshot_dir"
@@ -203,7 +203,7 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
         ldd "$saver_binary" > /results/memory-saver-libraries.txt
         python -m pip freeze > /results/kernel-packages.txt
         python -m pytest -q test/ci_system/test_minimax_amd_gpu_admission.py test/ci_system/test_minimax_amd_host_admission.py
-        if [[ "$BRINGUP_PHASE" == runtime || "$BRINGUP_PHASE" == smoke || "$BRINGUP_PHASE" == accuracy || "$BRINGUP_PHASE" == benchmark || "$BRINGUP_PHASE" == paths || "$BRINGUP_PHASE" == profile || "$BRINGUP_PHASE" == long_context || "$BRINGUP_PHASE" == agentic_paths || "$BRINGUP_PHASE" == agentic ]]; then
+        if [[ "$MINIMAX_DECODING" == dspark_sa || "$BRINGUP_PHASE" == runtime || "$BRINGUP_PHASE" == smoke || "$BRINGUP_PHASE" == accuracy || "$BRINGUP_PHASE" == benchmark || "$BRINGUP_PHASE" == paths || "$BRINGUP_PHASE" == profile || "$BRINGUP_PHASE" == long_context || "$BRINGUP_PHASE" == agentic_paths || "$BRINGUP_PHASE" == agentic ]]; then
             timeout 3000 bash test/ci_system/minimax_amd_install_runtime.sh
         fi
         if [[ "$BRINGUP_PHASE" == benchmark ]]; then
