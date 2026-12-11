@@ -44,7 +44,6 @@ DATASET_ALIAS = "semianalysis_cc_traces_weka_062126"
 DATASET_REVISION = "23f152f6f0f9399a85901b89a6458def0ef16729"
 DATASET_SHA256 = "29b6a19e751ff5230771519aab755f80a0f43a4ba9cf96b72d3a6a437ec99276"
 CLIENT_ROOT = Path("/runner-env/agentx")
-CONCURRENCY = 64
 DURATION_SECONDS = 3600
 
 
@@ -294,9 +293,11 @@ def prepare_dataset(output: Path) -> None:
 
 
 def client_command(
-    base: str, output: Path, model_path: Path, *, client: Path
+    base: str, output: Path, model_path: Path, *, client: Path, concurrency: int
 ) -> list[str]:
-    """Preserve stock scenario defaults, trace delays and the full corpus."""
+    """Preserve trace delays and the full corpus at the requested concurrency."""
+    if concurrency not in (16, 32, 64):
+        raise ValueError("AgentX concurrency must be 16, 32 or 64")
     return [
         str(client),
         "profile",
@@ -307,7 +308,7 @@ def client_command(
         "--tokenizer",
         str(model_path),
         "--concurrency",
-        str(CONCURRENCY),
+        str(concurrency),
         "--benchmark-duration",
         str(DURATION_SECONDS),
         "--tokenizer-trust-remote-code",
@@ -327,7 +328,9 @@ def metric_average(report: dict, key: str) -> float:
     return value
 
 
-def summarize_report(report: dict, *, tp: int, requested_seconds: int) -> dict:
+def summarize_report(
+    report: dict, *, tp: int, requested_seconds: int, concurrency: int
+) -> dict:
     """Retain raw statistics and flag partial or errored measurements."""
     if report["schema_version"] != "1.4":
         raise ValueError("Unreviewed AgentX export schema")
@@ -368,7 +371,7 @@ def summarize_report(report: dict, *, tp: int, requested_seconds: int) -> dict:
     return {
         "scope": "AgentX 1.0.14 full public trace replay with recorded worker cache initialization repair; inspect precision, cache and speculative acceptance before comparing servers",
         "tp": tp,
-        "concurrency": CONCURRENCY,
+        "concurrency": concurrency,
         "requested_seconds": requested_seconds,
         "measured_seconds": duration,
         "completed_requests": int(requests),
@@ -381,6 +384,8 @@ def summarize_report(report: dict, *, tp: int, requested_seconds: int) -> dict:
         "input_sequence_length": report["input_sequence_length"],
         "output_sequence_length": report["output_sequence_length"],
         "time_to_first_token": report["time_to_first_token"],
+        "request_latency": report["request_latency"],
+        "matches_sa_concurrency": concurrency == 64,
         "inter_token_latency": report["inter_token_latency"],
         # The exported window is measured, not the configured timer. Retain
         # both; reject an early exit without requiring equality to the timer.
@@ -398,7 +403,9 @@ def summarize_report(report: dict, *, tp: int, requested_seconds: int) -> dict:
     }
 
 
-def run_agentic(base: str, output: Path, model_path: Path, *, tp: int) -> None:
+def run_agentic(
+    base: str, output: Path, model_path: Path, *, tp: int, concurrency: int
+) -> None:
     environment = client_environment(CLIENT_ROOT)
     python = str(CLIENT_ROOT / "client/bin/python")
     subprocess.run(
@@ -413,7 +420,11 @@ def run_agentic(base: str, output: Path, model_path: Path, *, tp: int) -> None:
         timeout=120,
     )
     command = client_command(
-        base, output, model_path, client=CLIENT_ROOT / "client/bin/agentx"
+        base,
+        output,
+        model_path,
+        client=CLIENT_ROOT / "client/bin/agentx",
+        concurrency=concurrency,
     )
     tokenizer_hashes = {}
     for name in (
@@ -431,7 +442,7 @@ def run_agentic(base: str, output: Path, model_path: Path, *, tp: int) -> None:
                 "command": command,
                 "client_version": CLIENT_VERSION,
                 "tokenizer_sha256": tokenizer_hashes,
-                "concurrency": CONCURRENCY,
+                "concurrency": concurrency,
                 "benchmark_duration_seconds": DURATION_SECONDS,
                 "dataset_revision": DATASET_REVISION,
             },
@@ -490,7 +501,10 @@ def run_agentic(base: str, output: Path, model_path: Path, *, tp: int) -> None:
             f"AgentX exited {status}; expected one report, got {len(reports)}"
         )
     summary = summarize_report(
-        json.loads(reports[0].read_text()), tp=tp, requested_seconds=DURATION_SECONDS
+        json.loads(reports[0].read_text()),
+        tp=tp,
+        requested_seconds=DURATION_SECONDS,
+        concurrency=concurrency,
     )
     summary["client_exit_code"] = status
     summary["passed"] = summary["passed"] and status == 0

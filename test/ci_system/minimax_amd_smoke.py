@@ -444,7 +444,13 @@ def run_smoke(
             if validation == "agentic":
                 from test.ci_system.minimax_amd_agentx import run_agentic
 
-                run_agentic(base, output, snapshot, tp=tp)
+                run_agentic(
+                    base,
+                    output,
+                    snapshot,
+                    tp=tp,
+                    concurrency=int(os.environ["MINIMAX_AGENTIC_CONCURRENCY"]),
+                )
             if validation == "profile":
                 from test.ci_system.minimax_amd_profile import profile_server
 

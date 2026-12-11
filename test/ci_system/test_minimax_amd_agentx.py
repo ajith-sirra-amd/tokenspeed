@@ -301,6 +301,7 @@ def report():
         "input_sequence_length": {"unit": "tokens", "avg": 140000},
         "output_sequence_length": {"unit": "tokens", "avg": 1000},
         "time_to_first_token": {"unit": "ms", "avg": 500},
+        "request_latency": {"unit": "ms", "avg": 7000},
         "inter_token_latency": {"unit": "ms", "avg": 20},
     }
 
@@ -311,7 +312,7 @@ def report():
 def test_duration_units_and_per_gpu_rate(unit, scale):
     source = report()
     source["benchmark_duration"] = {"unit": unit, "avg": 3600 * scale}
-    summary = summarize_report(source, tp=4, requested_seconds=3600)
+    summary = summarize_report(source, tp=4, requested_seconds=3600, concurrency=64)
     assert summary["passed"]
     assert summary["measured_seconds"] == pytest.approx(3600)
     assert summary["output_tokens_per_second_per_gpu"] == 800
@@ -333,7 +334,7 @@ def test_bad_benchmarks_cannot_pass(failure):
         source["error_request_count"]["avg"] = 1
     else:
         source["output_token_throughput"]["avg"] = 0
-    summary = summarize_report(source, tp=4, requested_seconds=3600)
+    summary = summarize_report(source, tp=4, requested_seconds=3600, concurrency=64)
     assert not summary["passed"]
 
 
@@ -342,20 +343,22 @@ def test_invalid_throughput_fails(value):
     source = report()
     source["output_token_throughput"]["avg"] = value
     with pytest.raises(ValueError, match="Invalid"):
-        summarize_report(source, tp=4, requested_seconds=3600)
+        summarize_report(source, tp=4, requested_seconds=3600, concurrency=64)
 
 
 def test_unknown_units_cannot_be_misreported():
     source = report()
     source["output_token_throughput"]["unit"] = "tokens/ms"
     with pytest.raises(ValueError, match="unit"):
-        summarize_report(source, tp=4, requested_seconds=3600)
+        summarize_report(source, tp=4, requested_seconds=3600, concurrency=64)
 
 
 def test_clean_report_may_omit_error_only_counter():
     source = report()
     del source["error_request_count"]
-    assert summarize_report(source, tp=4, requested_seconds=3600)["passed"]
+    assert summarize_report(source, tp=4, requested_seconds=3600, concurrency=64)[
+        "passed"
+    ]
 
 
 @pytest.mark.parametrize("failure", ["coverage", "scenario", "overflow"])
@@ -368,4 +371,18 @@ def test_invalid_scenario_cannot_pass(failure):
         source["metadata"]["submission_valid"] = False
     else:
         source["context_overflow_count"] = {"unit": "requests", "avg": 1}
-    assert not summarize_report(source, tp=4, requested_seconds=3600)["passed"]
+    assert not summarize_report(source, tp=4, requested_seconds=3600, concurrency=64)[
+        "passed"
+    ]
+
+
+@pytest.mark.parametrize("concurrency", [16, 32, 64])
+def test_report_retains_latency_and_comparison_scope(concurrency):
+    source = report()
+    summary = summarize_report(
+        source, tp=4, requested_seconds=3600, concurrency=concurrency
+    )
+    assert summary["passed"]
+    assert summary["concurrency"] == concurrency
+    assert summary["matches_sa_concurrency"] == (concurrency == 64)
+    assert summary["request_latency"] == source["request_latency"]

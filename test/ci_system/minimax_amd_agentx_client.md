@@ -23,3 +23,17 @@ and saves its JUnit result. Existing client-result auditing tests also run local
 This is a recorded compatibility repair to the benchmark client, not a stock
 unmodified-client result. It belongs only to the fork experiment, outside the
 public MiniMax support PRs. Fresh GPU replay remains necessary for performance.
+
+## Concurrency diagnostic
+
+The workflow accepts `agentic_concurrency` 16, 32 or 64. C16 reduces queue
+pressure while debugging cold-prefill latency; C64 is required for the SA
+concurrency comparison. The server settings, complete trace corpus, warmup
+policy and 3600-second measurement duration stay unchanged. Both the actual
+client command and the result record the selected concurrency. Summaries
+retain TTFT and end-to-end request latency in their exported units.
+
+The prior C64 warmup had 57 successful requests followed by ten gateway
+request deadlines at 1800 seconds, then the client reported empty streams.
+The gateway deadline has not been extended. C16 is a diagnostic for queue
+pressure, not a claim that the long-context prefill bottleneck is fixed.

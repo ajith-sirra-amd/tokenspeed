@@ -1,5 +1,5 @@
 name: MiniMax AMD validation
-run-name: MiniMax-M3.1-Flash | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | TP${{ inputs.tp }} ${{ inputs.decoding == 'dspark' && 'DSpark' || 'target' }} | ${{ inputs.phase == 'benchmark' && format('8K-1K C{0}', inputs.benchmark_concurrencies) || inputs.phase }}
+run-name: MiniMax-M3.1-Flash | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | TP${{ inputs.tp }} ${{ inputs.decoding == 'dspark' && 'DSpark' || 'target' }} | ${{ inputs.phase == 'benchmark' && format('8K-1K C{0}', inputs.benchmark_concurrencies) || (inputs.phase == 'agentic' && format('AgentX C{0} PF{1}', inputs.agentic_concurrency, inputs.prefill_chunk_size) || inputs.phase) }}
 
 on:
   workflow_dispatch:
@@ -54,6 +54,12 @@ on:
         required: true
         default: '1,8,16,32,64'
         type: string
+      agentic_concurrency:
+        description: AgentX replay concurrency (C16/C32 for debugging; C64 for SA comparison)
+        required: true
+        default: '64'
+        type: choice
+        options: ['16', '32', '64']
       prefill_chunk_size:
         description: Prefill chunk and matching prefill graph size in tokens
         required: true
@@ -96,6 +102,7 @@ jobs:
       MINIMAX_BENCHMARK_CONCURRENCIES: ${{ inputs.benchmark_concurrencies }}
       MINIMAX_PREFILL_CHUNK_SIZE: ${{ inputs.prefill_chunk_size }}
       MINIMAX_HOST_CACHE_IO: ${{ inputs.host_cache_io }}
+      MINIMAX_AGENTIC_CONCURRENCY: ${{ inputs.agentic_concurrency }}
     steps:
       - name: Verify the intended host runner
         id: verify_runner
