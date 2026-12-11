@@ -114,7 +114,8 @@ def test_dspark_reports_natural_acceptance():
     result = check_dspark_metrics(
         'tokenspeed:spec_decode_num_drafts_total{rank="0"} 10\n'
         'tokenspeed:spec_decode_num_draft_tokens_total{rank="0"} 30\n'
-        'tokenspeed:spec_decode_num_accepted_tokens_total{rank="0"} 20\n'
+        'tokenspeed:spec_decode_num_accepted_tokens_total{rank="0"} 20\n',
+        decoding="dspark",
     )
     assert result["mean_accepted_length_including_bonus"] == 3
     assert result["draft_acceptance_percent"] == pytest.approx(200 / 3)
@@ -131,7 +132,7 @@ def test_dspark_rejects_inactive_or_inconsistent_counters(rounds, drafted, accep
         f"tokenspeed:spec_decode_num_accepted_tokens_total {accepted}\n"
     )
     with pytest.raises(ValueError, match="DSpark"):
-        check_dspark_metrics(metrics)
+        check_dspark_metrics(metrics, decoding="dspark")
 
 
 def test_dspark_keeps_zero_acceptance_visible():
@@ -140,7 +141,50 @@ def test_dspark_keeps_zero_acceptance_visible():
     result = check_dspark_metrics(
         "tokenspeed:spec_decode_num_drafts_total 10\n"
         "tokenspeed:spec_decode_num_draft_tokens_total 30\n"
-        "tokenspeed:spec_decode_num_accepted_tokens_total 0\n"
+        "tokenspeed:spec_decode_num_accepted_tokens_total 0\n",
+        decoding="dspark",
     )
     assert result["draft_acceptance_percent"] == 0
     assert result["mean_accepted_length_including_bonus"] == 1
+
+
+def test_sa_synthetic_mode_is_explicit_and_labeled(tmp_path):
+    from test.ci_system.minimax_amd_smoke import check_dspark_metrics, decoding_args
+
+    (tmp_path / "dspark").mkdir()
+    (tmp_path / "dspark/config.json").write_text("{}")
+    args = decoding_args(tmp_path, decoding="dspark_sa")
+    assert args[args.index("--sampling-backend") + 1] == "triton"
+    assert args[args.index("--synthetic-acceptance-length") + 1] == "2.88"
+    assert "--enable-speculative-sampling" in args
+    real = decoding_args(tmp_path, decoding="dspark")
+    assert "--synthetic-acceptance-length" not in real
+    result = check_dspark_metrics(
+        "tokenspeed:spec_decode_num_drafts_total 100\n"
+        "tokenspeed:spec_decode_num_draft_tokens_total 300\n"
+        "tokenspeed:spec_decode_num_accepted_tokens_total 188\n",
+        decoding="dspark_sa",
+    )
+    assert result["synthetic_acceptance"] is True
+    assert result["mean_accepted_length_including_bonus"] == pytest.approx(2.88)
+    assert result["draft_sample_method"] == "probabilistic"
+
+
+@pytest.mark.parametrize(
+    "validation", ["accuracy", "paths", "agentic_paths", "long_context", "smoke"]
+)
+def test_sa_synthetic_cannot_qualify_accuracy(tmp_path, validation):
+    from test.ci_system.minimax_amd_smoke import run_smoke
+
+    with pytest.raises(ValueError, match="benchmark-only"):
+        run_smoke(
+            tmp_path,
+            tmp_path,
+            validation=validation,
+            decoding="dspark_sa",
+            execution_mode="full_graph",
+            prefill_chunk_size=2048,
+            benchmark_concurrencies=(16,),
+            tp=4,
+            host_cache_io="direct",
+        )

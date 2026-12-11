@@ -187,6 +187,15 @@ from the row's target predictions at column `L - 1`, and `L` past the verify
 width counts as the width. One Triton program writes one row, so a captured
 step pays one launch for the override; the CPU path is the torch reference.
 
+The Triton sampling backend supports probabilistic draft chains with synthetic
+acceptance. It runs the ordinary dense draft-probability verifier, then replaces
+the committed prefix and samples the final token from the target distribution
+at the forced cutoff. A length of 2.88 emits two tokens in 12% of rounds and
+three in 88%, including the target token. Bootstrap rows still emit one token.
+This is benchmark-only: use real acceptance for accuracy tests. The backend
+supports graph replay on AMD and NVIDIA; it rejects trees and output logprobs
+in this mode. Random bits need not match another framework.
+
 ## Full-vocabulary binary scores
 
 `full_vocab_sum` folds `[rows, blocks]` FP32 partials in block order, starting

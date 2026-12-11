@@ -1,5 +1,5 @@
 name: MiniMax AMD validation
-run-name: MiniMax-M3.1-Flash | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | TP${{ inputs.tp }} ${{ inputs.decoding == 'dspark' && 'DSpark' || 'target' }} | ${{ inputs.phase == 'benchmark' && format('8K-1K C{0}', inputs.benchmark_concurrencies) || (inputs.phase == 'agentic' && format('AgentX C{0} PF{1}', inputs.agentic_concurrency, inputs.prefill_chunk_size) || inputs.phase) }}
+run-name: MiniMax-M3.1-Flash | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | TP${{ inputs.tp }} ${{ inputs.decoding == 'dspark_sa' && 'DSpark synthetic 2.88' || (inputs.decoding == 'dspark' && 'DSpark real' || 'target') }} | ${{ inputs.phase == 'benchmark' && format('8K-1K C{0}', inputs.benchmark_concurrencies) || (inputs.phase == 'agentic' && format('AgentX C{0} PF{1}', inputs.agentic_concurrency, inputs.prefill_chunk_size) || inputs.phase) }}
 
 on:
   workflow_dispatch:
@@ -38,11 +38,11 @@ on:
         type: choice
         options: [eager, decode_graph, full_graph]
       decoding:
-        description: Target-only or DSpark with three draft tokens and real acceptance
+        description: Target, real DSpark, or benchmark-only DSpark synthetic 2.88 with sampled drafts
         required: true
         default: target
         type: choice
-        options: [target, dspark]
+        options: [target, dspark, dspark_sa]
       tp:
         description: Tensor parallel GPUs (TP4 for the SA comparison)
         required: true

@@ -144,18 +144,15 @@ def test_block_verification_resolves_on_the_triton_verifier(algorithm):
     assert args.enable_speculative_sampling and args.sampling_backend == "triton"
 
 
-def test_triton_refuses_synthetic_rules_over_sampled_drafts():
-    # Standard rejection resolves on triton (the dense chain rule, above);
-    # synthetic acceptance does not.
-    with pytest.raises(
-        ValueError,
-        match="synthetic-acceptance-length requires --sampling-backend greedy",
-    ):
-        _args(
-            speculative_algorithm="DSPARK",
-            sampling_backend="triton",
-            synthetic_acceptance_length=3.0,
-        )
+def test_triton_resolves_synthetic_rules_over_sampled_drafts():
+    args = _args(
+        speculative_algorithm="DSPARK",
+        sampling_backend="triton",
+        synthetic_acceptance_length=2.88,
+    )
+    assert args.synthetic_acceptance_length == 2.88
+    assert args.enable_speculative_sampling
+    assert args.speculative_rejection_sample_method == "synthetic"
     args = _args(
         sampling_backend="triton", speculative_rejection_sample_method="standard"
     )
@@ -190,14 +187,20 @@ def test_block_verification_refuses_unvalidated_execution_modes(changes):
 
 
 @pytest.mark.parametrize("algorithm", ["DSPARK", "EAGLE3"])
-def test_synthetic_rejection_over_sampled_drafts(algorithm):
+@pytest.mark.parametrize("backend", ["flashinfer", "triton"])
+def test_synthetic_rejection_over_sampled_drafts(algorithm, backend):
     # vLLM's draft_sample_method=probabilistic + rejection_sample_method=synthetic.
-    args = _args(speculative_algorithm=algorithm, synthetic_acceptance_length=3.36)
+    args = _args(
+        speculative_algorithm=algorithm,
+        sampling_backend=backend,
+        synthetic_acceptance_length=3.36,
+    )
     assert args.speculative_rejection_sample_method == "synthetic"
-    assert args.enable_speculative_sampling and args.sampling_backend == "flashinfer"
+    assert args.enable_speculative_sampling and args.sampling_backend == backend
     assert args.synthetic_acceptance_length == 3.36
     explicit = _args(
         speculative_algorithm=algorithm,
+        sampling_backend=backend,
         speculative_rejection_sample_method="synthetic",
         synthetic_acceptance_length=3.36,
     )
@@ -214,12 +217,15 @@ def test_synthetic_rejection_needs_a_length_and_excludes_block():
         )
 
 
-def test_flashinfer_synthetic_acceptance_requires_sampled_drafts():
+@pytest.mark.parametrize("backend", ["flashinfer", "triton"])
+def test_sampled_backend_synthetic_acceptance_requires_sampled_drafts(backend):
     # Without sampled drafts, synthetic acceptance stays on the greedy backend.
-    with pytest.raises(
-        ValueError, match="flashinfer with --enable-speculative-sampling"
-    ):
-        _args(enable_speculative_sampling=False, synthetic_acceptance_length=2.0)
+    with pytest.raises(ValueError, match="with --enable-speculative-sampling"):
+        _args(
+            sampling_backend=backend,
+            enable_speculative_sampling=False,
+            synthetic_acceptance_length=2.0,
+        )
 
 
 def test_greedy_synthetic_acceptance_is_unchanged():

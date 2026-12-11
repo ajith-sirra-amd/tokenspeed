@@ -199,8 +199,19 @@ class TritonSamplingBackend(SamplingBackend):
     _HAS_POOL_STATE = True
     supports_tree_verify = True
     _SUPPORTS_OUTPUT_CUMULATIVE_PROBS = True
+    _SUPPORTS_SYNTHETIC_ACCEPTANCE = True
 
     def __init__(self, config: SamplingBackendConfig) -> None:
+        if config.synthetic_acceptance_length is not None and (
+            not config.enable_speculative_sampling
+            or config.draft_tree
+            or config.sampled_draft_trees
+            or config.enable_output_logprobs
+        ):
+            raise ValueError(
+                "synthetic acceptance on the triton backend requires sampled "
+                "draft chains without output logprobs"
+            )
         super().__init__(config)
         # The rejection method is a server-wide choice read from the server
         # args like ``numerics``; block verification reads the dense draft q
@@ -1464,6 +1475,16 @@ class TritonSamplingBackend(SamplingBackend):
         # Block verification needs whole target rows. The shard warmup records
         # no draft distributions, so it compiles the target-only rule instead.
         block = self._block_verify and tree is None and not self._vocab_shard_warmup
+        synthetic = self.config.synthetic_acceptance_length is not None
+        if synthetic and (
+            tree is not None
+            or sampling_info.draft_q is not None
+            or (sampling_info.draft_probs is None and not self._vocab_shard_warmup)
+        ):
+            raise RuntimeError(
+                "synthetic acceptance on this backend requires recorded dense "
+                "draft probabilities for a chain"
+            )
         if block and sampling_info.draft_probs is None:
             raise RuntimeError(
                 "block verification on this backend requires recorded draft "
@@ -1480,7 +1501,7 @@ class TritonSamplingBackend(SamplingBackend):
             and tree is None
             and sampling_info.draft_probs is not None
             and sampling_info.draft_q is None
-            and exact_route
+            and (exact_route or synthetic)
         )
         logits = selected = logprob_values = None
         if self._selects_from_vocab_shard(logits_output) and not (
@@ -1569,9 +1590,28 @@ class TritonSamplingBackend(SamplingBackend):
             )
             accept_length += 1
         elif dense_chain:
-            target_probs = self._verify_target_probs(
-                logits, req_pool_indices, num_tokens_per_req
-            )
+            if exact_route:
+                target_probs = self._verify_target_probs(
+                    logits, req_pool_indices, num_tokens_per_req
+                )
+            else:
+                # Synthetic benchmarks still execute the draft-probability
+                # verifier. Top-p-only/mixed rows need the full target law.
+                temperatures, top_ks, top_ps, _, _, _ = gather_and_expand_scalars(
+                    req_pool_indices,
+                    temperature=self._temperature_pool,
+                    top_k=self._top_k_pool,
+                    top_p=self._top_p_pool,
+                    n=num_tokens_per_req,
+                )
+                target_probs = block_target_probs(
+                    logits,
+                    temperatures,
+                    top_ks,
+                    top_ps,
+                    sample_route=self._sample_route,
+                    top_k_pad=self._top_k_top_p_pad,
+                )
             chain_verify_draft_probs(
                 target_probs,
                 sampling_info.draft_probs,
@@ -1611,6 +1651,34 @@ class TritonSamplingBackend(SamplingBackend):
                 candidates=candidates,
                 target_sampled=target_sampled,
                 write_rejected_targets=self.config.enable_output_logprobs,
+            )
+            accept_length += 1
+
+        if synthetic:
+            # Keep sampled drafting and standard verification in the measured
+            # path; only the committed prefix length is forced. The final
+            # token follows the target law at the forced cutoff position.
+            targets = self._sample_verify_targets(
+                logits,
+                selected,
+                req_pool_indices,
+                (
+                    self._temperature_pool,
+                    self._top_k_pool,
+                    self._top_p_pool,
+                    self._seed_pool,
+                ),
+                offsets_pool,
+                bs * num_tokens_per_req,
+                num_tokens_per_req,
+            )
+            self.write_synthetic_outputs(
+                candidates,
+                targets.view(bs, num_tokens_per_req),
+                self.synthetic_lengths(candidates, sampling_info.batch_row_offset),
+                predict,
+                accept_index,
+                accept_length,
             )
             accept_length += 1
 

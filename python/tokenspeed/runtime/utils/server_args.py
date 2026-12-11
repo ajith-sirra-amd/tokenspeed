@@ -2360,14 +2360,14 @@ class ServerArgs:
                 )
             # With sampled drafts (vLLM's draft_sample_method=probabilistic) the
             # drafter stays on the path and only the verify outcome is forced,
-            # so it uses the flashinfer verifier; sonic forces either kind.
+            # so it uses a sampled-chain verifier; sonic forces either kind.
             if self.sampling_backend not in ("greedy", "sonic") and not (
                 self.enable_speculative_sampling
-                and self.sampling_backend == "flashinfer"
+                and self.sampling_backend in ("flashinfer", "triton")
             ):
                 raise ValueError(
                     "--synthetic-acceptance-length requires --sampling-backend greedy "
-                    "or sonic, or --sampling-backend flashinfer with "
+                    "or sonic, or --sampling-backend flashinfer or triton with "
                     "--enable-speculative-sampling"
                 )
             if self.speculative_eagle_topk != 1:
@@ -2465,8 +2465,8 @@ class ServerArgs:
             )
 
         # Block verification, and synthetic rejection over sampled drafts, run
-        # the sampled-chain verify on the flashinfer backend (block also on
-        # triton); greedy and sonic force the synthetic length over their own
+        # the sampled-chain verify on the flashinfer or triton backend;
+        # greedy and sonic force the synthetic length over their own
         # verify.
         sampled_chain_verify = self.speculative_rejection_sample_method == "block" or (
             self.speculative_rejection_sample_method == "synthetic"
@@ -2477,10 +2477,7 @@ class ServerArgs:
                 not self.enable_speculative_sampling
                 or self.speculative_algorithm not in BLOCK_REJECTION_ALGORITHMS
                 or self.speculative_eagle_topk != 1
-                or not (
-                    self.sampling_backend == "flashinfer"
-                    or self._block_verifies_on_triton
-                )
+                or self.sampling_backend not in ("flashinfer", "triton")
                 or self.dp_sampling
                 or self.mapping.has_attn_dp
                 or self.pipeline_parallel_size != 1
@@ -2491,7 +2488,7 @@ class ServerArgs:
                     f"{self.speculative_rejection_sample_method} with sampled drafts "
                     "requires a DSPARK, EAGLE3 or DFLASH chain "
                     "(--speculative-eagle-topk 1), --enable-speculative-sampling, "
-                    "the flashinfer sampling backend (or triton for block), and "
+                    "the flashinfer or triton sampling backend, and "
                     "aggregate TP without attention DP, DP sampling, pipeline "
                     "parallelism, or PD disaggregation"
                 )
@@ -2507,14 +2504,6 @@ class ServerArgs:
                 )
         if self.enable_speculative_sampling:
             self._validate_speculative_sampling()
-
-    @property
-    def _block_verifies_on_triton(self) -> bool:
-        """Block verification on the triton backend, which reads the dense q."""
-        return (
-            self.speculative_rejection_sample_method == "block"
-            and self.sampling_backend == "triton"
-        )
 
     @property
     def eagle_harness(self) -> bool:
@@ -5873,7 +5862,7 @@ class ServerArgs:
             "target token, in [1, speculative_num_draft_tokens]. Forces a "
             "floor/ceil acceptance distribution; generated text is not valid "
             "for correctness evaluation. Selects the synthetic rejection method. "
-            "Requires --sampling-backend greedy or sonic (or flashinfer with "
+            "Requires --sampling-backend greedy or sonic (or flashinfer/triton with "
             "--enable-speculative-sampling for sampled drafts) without "
             "--dp-sampling or --enable-output-logprobs. Unset disables it.",
         )

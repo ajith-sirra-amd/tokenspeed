@@ -398,6 +398,36 @@ def main() -> None:
                 ["amd/gfx950/ops/gemm/test_gluon_mxfp8_decode_gfx950.py"],
             ),
         ]
+    if os.environ["MINIMAX_DECODING"] == "dspark_sa":
+        sampling_suites = [
+            (
+                "synthetic-sampling",
+                [
+                    str(
+                        Path(
+                            "test/runtime/sampling/test_triton_synthetic_acceptance.py"
+                        ).resolve()
+                    )
+                ],
+            ),
+            (
+                "sampling-config",
+                [str(Path("test/runtime/test_speculative_sampling_args.py").resolve())],
+            ),
+            (
+                "sampling-real-regression",
+                [
+                    str(
+                        Path(
+                            "test/runtime/sampling/test_triton_dense_draft_verify.py"
+                        ).resolve()
+                    )
+                ],
+            ),
+        ]
+        suites = (
+            sampling_suites if args.phase == "kernels" else suites + sampling_suites
+        )
     lanes = [suites[i :: len(eligible)] for i in range(len(eligible))]
     with ThreadPoolExecutor(max_workers=len(eligible)) as pool:
         futures = [

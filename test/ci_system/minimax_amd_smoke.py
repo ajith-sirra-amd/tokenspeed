@@ -116,10 +116,10 @@ def execution_args(
 
 
 def decoding_args(snapshot: Path, *, decoding: str) -> list[str]:
-    """Use the checkpoint's bundled DSpark weights with real greedy verification."""
+    """Select real verification or the explicitly synthetic SA benchmark mode."""
     if decoding == "target":
         return []
-    if decoding != "dspark":
+    if decoding not in ("dspark", "dspark_sa"):
         raise ValueError(f"Unsupported decoding selection: {decoding}")
     draft = snapshot / "dspark"
     if not (draft / "config.json").is_file():
@@ -136,13 +136,27 @@ def decoding_args(snapshot: Path, *, decoding: str) -> list[str]:
         "--speculative-eagle-topk",
         "1",
         "--sampling-backend",
-        "greedy",
+        "triton" if decoding == "dspark_sa" else "greedy",
+        *(
+            [
+                "--enable-speculative-sampling",
+                "--speculative-rejection-sample-method",
+                "synthetic",
+                "--synthetic-acceptance-length",
+                "2.88",
+            ]
+            if decoding == "dspark_sa"
+            else []
+        ),
     ]
 
 
-def check_dspark_metrics(metrics: str) -> dict:
+def check_dspark_metrics(metrics: str, *, decoding: str) -> dict:
     """Require observed draft/verify work and report actual accepted-token counts."""
     from test.ci_system.minimax_amd_paths import metric_sum
+
+    if decoding not in ("dspark", "dspark_sa"):
+        raise ValueError(f"Unsupported DSpark mode: {decoding}")
 
     rounds = metric_sum(metrics, "tokenspeed:spec_decode_num_drafts_total")
     drafted = metric_sum(metrics, "tokenspeed:spec_decode_num_draft_tokens_total")
@@ -155,7 +169,9 @@ def check_dspark_metrics(metrics: str) -> dict:
         "accepted_draft_tokens": accepted,
         "draft_acceptance_percent": 100 * accepted / drafted,
         "mean_accepted_length_including_bonus": 1 + accepted / rounds,
-        "synthetic_acceptance": False,
+        "synthetic_acceptance": decoding == "dspark_sa",
+        "configured_acceptance_length": 2.88 if decoding == "dspark_sa" else None,
+        "draft_sample_method": "probabilistic" if decoding == "dspark_sa" else "greedy",
         "scope": "Execution check; not target-output parity or accuracy validation",
     }
 
@@ -172,6 +188,14 @@ def run_smoke(
     tp: int,
     host_cache_io: str,
 ) -> None:
+    if decoding == "dspark_sa" and validation not in (
+        "benchmark",
+        "profile",
+        "agentic",
+    ):
+        raise ValueError(
+            "Synthetic acceptance is benchmark-only; use real acceptance for correctness"
+        )
     if host_cache_io not in ("direct", "kernel"):
         raise ValueError(f"Unsupported host-cache IO: {host_cache_io}")
     if host_cache_io == "kernel" and validation not in ("agentic_paths", "agentic"):
@@ -240,7 +264,7 @@ def run_smoke(
         "--port",
         "8080",
     ]
-    if decoding == "dspark" or validation in (
+    if decoding in ("dspark", "dspark_sa") or validation in (
         "accuracy",
         "benchmark",
         "paths",
@@ -410,7 +434,21 @@ def run_smoke(
                 json.dumps(chat_results, indent=2)
             )
             for result in chat_results:
-                check_chat_answer(result["response"], result["expected"])
+                if decoding == "dspark_sa":
+                    check_completion(
+                        {
+                            "choices": [
+                                {
+                                    "text": result["response"]["choices"][0]["message"][
+                                        "content"
+                                    ]
+                                }
+                            ],
+                            "usage": result["response"]["usage"],
+                        }
+                    )
+                else:
+                    check_chat_answer(result["response"], result["expected"])
             if validation == "benchmark":
                 from test.ci_system.minimax_amd_benchmark import benchmark_server
 
@@ -465,7 +503,7 @@ def run_smoke(
                 from test.ci_system.minimax_amd_accuracy import evaluate
 
                 evaluate(base, output)
-            if decoding == "dspark":
+            if decoding in ("dspark", "dspark_sa"):
                 # The metrics relay flushes asynchronously after request retirement.
                 time.sleep(3)
                 with urllib.request.urlopen(
@@ -473,7 +511,7 @@ def run_smoke(
                 ) as response:
                     metrics = response.read().decode()
                 (output / "dspark-metrics.txt").write_text(metrics)
-                report = check_dspark_metrics(metrics)
+                report = check_dspark_metrics(metrics, decoding=decoding)
                 (output / "dspark-results.json").write_text(
                     json.dumps(report, indent=2)
                 )
@@ -492,7 +530,9 @@ def run_smoke(
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--decoding", choices=("target", "dspark"), required=True)
+    parser.add_argument(
+        "--decoding", choices=("target", "dspark", "dspark_sa"), required=True
+    )
     parser.add_argument("--cache-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--host-cache-io", choices=("direct", "kernel"), required=True)
