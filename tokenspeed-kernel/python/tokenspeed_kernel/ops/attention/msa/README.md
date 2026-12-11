@@ -35,7 +35,10 @@ count. Query tiles still apply their own causal limit. Both BF16 and packed
 readers use this scheduling; their numerical operations remain unchanged.
 Tests compare every score against a single-partition launch under graph replay,
 including partial pages, unequal request lengths, empty padded requests and
-changing visible context.
+changing visible context. Key-partition bounds and runtime-scaled prefill
+offsets use int64. A boundary regression evaluates the same device range
+calculation near the int32 sequence limit, where a block-aligned exclusive
+endpoint can equal 2**31, without scanning a giant cache.
 
 ### Index storage timing experiment
 

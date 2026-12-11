@@ -111,6 +111,29 @@ def _store_index_k_kernel(
         tl.extra.cuda.gdc_launch_dependents()
 
 
+@triton.jit
+def _prefill_key_partition(
+    seq_len,
+    prefix_len,
+    query_tile,
+    chunk,
+    num_chunks: tl.constexpr,
+    BLOCK_Q: tl.constexpr,
+    BLOCK_K: tl.constexpr,
+):
+    # A valid int32 sequence can round up to token 2**31. Widen before
+    # adding the query tile or converting exclusive block bounds to tokens.
+    visible_end = tl.minimum(
+        seq_len.to(tl.int64),
+        prefix_len.to(tl.int64) + (query_tile.to(tl.int64) + 1) * BLOCK_Q,
+    )
+    visible_blocks = tl.cdiv(visible_end, BLOCK_K)
+    blocks_per_chunk = tl.cdiv(visible_blocks, num_chunks)
+    first_block = tl.minimum(chunk.to(tl.int64) * blocks_per_chunk, visible_blocks)
+    last_block = tl.minimum(first_block + blocks_per_chunk, visible_blocks)
+    return first_block * BLOCK_K, last_block * BLOCK_K
+
+
 @triton.jit(do_not_specialize_on_alignment=["seq_lens", "prefix_lens"])
 def _prefill_block_score_kernel(
     index_q,
@@ -140,18 +163,18 @@ def _prefill_block_score_kernel(
     BLOCK_Q: tl.constexpr,
     BLOCK_K: tl.constexpr,
 ):
-    query_tile = tl.program_id(0)
-    batch_head = tl.program_id(1)
+    query_tile = tl.program_id(0).to(tl.int64)
+    batch_head = tl.program_id(1).to(tl.int64)
     request = batch_head // num_index_heads
     head = batch_head % num_index_heads
 
-    query_start = tl.load(cu_seqlens_q + request)
-    query_len = tl.load(cu_seqlens_q + request + 1) - query_start
+    query_start = tl.load(cu_seqlens_q + request).to(tl.int64)
+    query_len = tl.load(cu_seqlens_q + request + 1).to(tl.int64) - query_start
     if query_tile * BLOCK_Q >= query_len:
         return
 
-    seq_len = tl.load(seq_lens + request)
-    prefix_len = tl.load(prefix_lens + request)
+    seq_len = tl.load(seq_lens + request).to(tl.int64)
+    prefix_len = tl.load(prefix_lens + request).to(tl.int64)
     query_offsets = query_tile * BLOCK_Q + tl.arange(0, BLOCK_Q)
     query_positions = prefix_len + query_offsets
     query_mask = query_offsets < query_len
@@ -167,17 +190,11 @@ def _prefill_block_score_kernel(
         other=0.0,
     )
     block_table_row = block_table + request * stride_bt_b
-    visible_end = tl.minimum(
-        seq_len,
-        prefix_len + (query_tile + 1) * BLOCK_Q,
-    )
-
     # Block scores are independent; split the visible keys without a reduction.
-    visible_blocks = tl.cdiv(visible_end, BLOCK_K)
-    blocks_per_chunk = tl.cdiv(visible_blocks, num_chunks)
-    first_block = tl.program_id(2) * blocks_per_chunk
-    last_block = tl.minimum(first_block + blocks_per_chunk, visible_blocks)
-    for key_start in tl.range(first_block * BLOCK_K, last_block * BLOCK_K, BLOCK_K):
+    first_key, last_key = _prefill_key_partition(
+        seq_len, prefix_len, query_tile, tl.program_id(2), num_chunks, BLOCK_Q, BLOCK_K
+    )
+    for key_start in tl.range(first_key, last_key, BLOCK_K):
         block = key_start // BLOCK_K
         page = tl.load(block_table_row + block).to(tl.int64)
         key_positions = key_start + key_offsets

@@ -27,12 +27,49 @@ from tokenspeed_kernel.numerics.torch.attention.msa import torch_msa_select_bloc
 from tokenspeed_kernel.ops.attention.msa._triton.indexer import (
     _load_nvfp4_index_rows,
     _prefill_block_score_kernel,
+    _prefill_key_partition,
     _store_index_k_kernel,
     minimax_indexer,
 )
 from tokenspeed_kernel.ops.quantization._triton_mxfp4 import _e2m1_decode
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="requires GPU")
+
+
+@triton.jit
+def _read_prefill_partitions(metadata, output, CHUNKS: tl.constexpr):
+    row = tl.program_id(0).to(tl.int64)
+    chunk = tl.program_id(1)
+    seq = tl.load(metadata + row * 3)
+    prefix = tl.load(metadata + row * 3 + 1)
+    tile = tl.load(metadata + row * 3 + 2)
+    first, last = _prefill_key_partition(seq, prefix, tile, chunk, CHUNKS, 64, 128)
+    tl.store(output + (row * CHUNKS + chunk) * 2, first)
+    tl.store(output + (row * CHUNKS + chunk) * 2 + 1, last)
+
+
+@pytest.mark.parametrize("chunks", [1, 2, 16])
+def test_prefill_partition_bounds_cover_int32_limit(chunks):
+    # Exercise the actual kernel's range calculation without scanning a
+    # two-billion-token KV cache. Normal score and graph tests cover its loads.
+    limit = 2**31 - 1
+    cases = [(0, 0, 0), (1, 0, 0), (127, 0, 1), (129, 128, 0), (8191, 4096, 1)]
+    cases += [
+        (limit, limit - 7, 0),
+        (limit, limit - 129, 1),
+        (limit - 127, limit - 191, 0),
+    ]
+    metadata = torch.tensor(cases, device="cuda", dtype=torch.int32)
+    output = torch.empty((len(cases), chunks, 2), device="cuda", dtype=torch.int64)
+    _read_prefill_partitions[(len(cases), chunks)](metadata, output, chunks)
+    for (seq, prefix, tile), intervals in zip(cases, output.tolist(), strict=True):
+        visible = min(seq, prefix + (tile + 1) * 64)
+        end = ((visible + 127) // 128) * 128
+        assert intervals[0][0] == 0 and intervals[-1][1] == end
+        assert all(0 <= first <= last <= end for first, last in intervals)
+        assert all(first % 128 == last % 128 == 0 for first, last in intervals)
+        assert all(left[1] == right[0] for left, right in zip(intervals, intervals[1:]))
+    assert output[5, -1, 1].item() == 2**31
 
 
 @pytest.mark.parametrize("fp4", [False, True])
