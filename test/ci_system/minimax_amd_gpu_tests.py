@@ -430,7 +430,18 @@ def main() -> None:
         )
     if os.environ["MINIMAX_INDEX_CACHE_DTYPE"] == "nvfp4":
         fp4_suites = [
-            ("nvfp4-index", ["ops/test_msa_nvfp4_index.py"]),
+            (
+                "nvfp4-index",
+                [
+                    "ops/test_msa_nvfp4_index.py",
+                    str(ROOT / "ops/attention/test_qsa_sparse_attention_fp4.py")
+                    + "::test_fp4_single_slot_attention_returns_the_decoded_value_bytes",
+                    str(ROOT / "ops/attention/test_qsa_sparse_attention_fp4.py")
+                    + "::test_fp4_sparse_attention_matches_reference[inline-12-1-3]",
+                    str(ROOT / "ops/attention/test_qsa_sparse_attention_fp4.py")
+                    + "::test_fp4_sparse_attention_matches_reference[separate-12-1-600]",
+                ],
+            ),
             (
                 "nvfp4-cache-layout",
                 [

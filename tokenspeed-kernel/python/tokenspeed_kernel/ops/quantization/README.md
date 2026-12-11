@@ -158,3 +158,8 @@ preserved, including negative zero. This is a portable scalar codec change,
 not native FP4 matrix multiplication. GPU regression coverage checks every
 nibble value, all upper-byte aliases, and all nonnegative E4M3 scale encodings
 (including the NaN encoding) before index-operation timings are collected.
+
+The portable QSA and MiniMax index readers share the NVFP4 row decoder.
+MiniMax loads the compact payload and group-scale tiles first, then expands
+them into the dot operand; prefill transposes the decoded tile. The cache
+layout, BF16 dense reader, and selected-block scoring contract are unchanged.

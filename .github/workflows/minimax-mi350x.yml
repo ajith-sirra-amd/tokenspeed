@@ -1,5 +1,5 @@
 name: MiniMax AMD validation
-run-name: MiniMax-M3.1-Flash | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | TP${{ inputs.tp }} ${{ inputs.index_cache_dtype == 'nvfp4' && 'FP4 index' || 'BF16 index' }} ${{ inputs.decoding == 'dspark_sa' && 'DSpark synthetic 2.88' || (inputs.decoding == 'dspark' && 'DSpark real' || 'target') }} | ${{ inputs.phase == 'benchmark' && format('8K-1K C{0}', inputs.benchmark_concurrencies) || (inputs.phase == 'agentic' && format('AgentX C{0} PF{1}', inputs.agentic_concurrency, inputs.prefill_chunk_size) || (inputs.phase == 'kernels' && inputs.index_cache_dtype == 'nvfp4' && '8K/128K unpack candidate' || inputs.phase)) }}
+run-name: MiniMax-M3.1-Flash | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | TP${{ inputs.tp }} ${{ inputs.index_cache_dtype == 'nvfp4' && 'FP4 index' || 'BF16 index' }} ${{ inputs.decoding == 'dspark_sa' && 'DSpark synthetic 2.88' || (inputs.decoding == 'dspark' && 'DSpark real' || 'target') }} | ${{ inputs.phase == 'benchmark' && format('8K-1K C{0}', inputs.benchmark_concurrencies) || (inputs.phase == 'agentic' && format('AgentX C{0} PF{1}', inputs.agentic_concurrency, inputs.prefill_chunk_size) || (inputs.phase == 'kernels' && inputs.index_cache_dtype == 'nvfp4' && '8K/128K compact loads' || inputs.phase)) }}
 
 on:
   workflow_dispatch:

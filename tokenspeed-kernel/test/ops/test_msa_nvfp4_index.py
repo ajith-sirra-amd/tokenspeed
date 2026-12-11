@@ -25,6 +25,7 @@ import torch
 from tokenspeed_kernel._triton import tl, triton
 from tokenspeed_kernel.numerics.torch.attention.msa import torch_msa_select_blocks
 from tokenspeed_kernel.ops.attention.msa._triton.indexer import (
+    _load_nvfp4_index_rows,
     _store_index_k_kernel,
     minimax_indexer,
 )
@@ -248,3 +249,53 @@ def test_e2m1_decode_matches_all_positive_e4m3_scales(dtype):
         dtype
     )
     torch.testing.assert_close(output, expected, rtol=0, atol=0, equal_nan=True)
+
+
+@triton.jit
+def _read_nvfp4_rows_test(
+    cache, output, stride_row, DIM: tl.constexpr, ROWS: tl.constexpr
+):
+    values = _load_nvfp4_index_rows(cache, stride_row, DIM, ROWS)
+    tl.store(
+        output + tl.arange(0, ROWS)[:, None] * DIM + tl.arange(0, DIM)[None, :], values
+    )
+
+
+@pytest.mark.parametrize("dim,padding", [(16, 0), (128, 0), (128, 8), (256, 8)])
+def test_nvfp4_compact_row_load_matches_reference(dim, padding):
+    rows, half, groups = 32, dim // 2, dim // 16
+    cache = torch.full(
+        (rows, half + groups + padding), 0xCD, device="cuda", dtype=torch.uint8
+    )
+    payload = (
+        (torch.arange(rows * half, device="cuda") % 256)
+        .to(torch.uint8)
+        .view(rows, half)
+    )
+    scales = (
+        (torch.arange(rows * groups, device="cuda") % 128)
+        .to(torch.uint8)
+        .view(rows, groups)
+    )
+    cache[:, :half] = payload
+    cache[:, half : half + groups] = scales
+    output = torch.empty(rows, dim, device="cuda", dtype=torch.bfloat16)
+    _read_nvfp4_rows_test[(1,)](cache, output, cache.stride(0), dim, rows)
+    codes = torch.stack((payload & 15, payload >> 4), dim=-1).reshape(rows, dim)
+    levels = torch.tensor([0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0], device="cuda")
+    values = levels[(codes & 7).long()] * torch.where((codes & 8) != 0, -1.0, 1.0)
+    expected = (
+        values
+        * scales.contiguous()
+        .view(torch.float8_e4m3fn)
+        .float()
+        .repeat_interleave(16, dim=1)
+    ).to(torch.bfloat16)
+    torch.testing.assert_close(output, expected, atol=0, rtol=0, equal_nan=True)
+    finite = ~torch.isnan(expected)
+    torch.testing.assert_close(
+        output.view(torch.int16)[finite],
+        expected.view(torch.int16)[finite],
+        atol=0,
+        rtol=0,
+    )

@@ -55,6 +55,25 @@ def _e2m1_decode(code):
 
 
 @triton.jit
+def _nvfp4_decode_rows(packed, scale_bytes, N: tl.constexpr, HALF: tl.constexpr):
+    """Decode FP4 KV rows to BF16: ``[N, HALF]`` E2M1 payloads plus
+    ``[N, HALF // 8]`` E4M3 scale bytes become ``[N, HALF * 2]``.
+
+    Even channels sit in the low nibble. The fp32 product of the exact E2M1
+    value and the exact E4M3 scale rounds to bf16 once, the same bytes a
+    bf16 multiply produces.
+    """
+    lo = _e2m1_decode(packed & 15)
+    hi = _e2m1_decode(packed >> 4)
+    values = tl.reshape(tl.join(lo, hi), (N, HALF * 2))
+    sf = scale_bytes.to(tl.uint8).to(tl.float8e4nv, bitcast=True).to(tl.float32)
+    scale = tl.reshape(
+        tl.broadcast_to(sf[:, :, None], (N, HALF // 8, 16)), (N, HALF * 2)
+    )
+    return (values * scale).to(tl.bfloat16)
+
+
+@triton.jit
 def _ue8m0_exponent(scaled_max):
     # Biased exponent of 2**ceil(log2(x)); matches the reference IEEE-754
     # ceil(log2) exactly, unlike an approximate log2.

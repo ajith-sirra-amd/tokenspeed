@@ -17,7 +17,7 @@ import torch
 from tokenspeed_kernel._triton import tl, triton
 from tokenspeed_kernel.ops.attention.dsa.triton import _topk_with_padding
 from tokenspeed_kernel.ops.kvcache.triton import _quantize_fp4_kv_rows
-from tokenspeed_kernel.ops.quantization._triton_mxfp4 import _e2m1_decode
+from tokenspeed_kernel.ops.quantization._triton_mxfp4 import _nvfp4_decode_rows
 from tokenspeed_kernel.platform import current_platform
 
 SPARSE_BLOCK_SIZE = 128
@@ -52,18 +52,21 @@ else:
 
 
 @triton.jit
-def _load_index_key(
-    base, channels, stride_d, HEAD_DIM: tl.constexpr, FP4: tl.constexpr
+def _load_nvfp4_index_rows(
+    base, stride_row, HEAD_DIM: tl.constexpr, ROWS: tl.constexpr
 ):
-    if FP4:
-        packed = tl.load(base + channels // 2)
-        code = (packed >> ((channels % 2) * 4)) & 15
-        sf = tl.load(base + HEAD_DIM // 2 + channels // 16).to(
-            tl.float8e4nv, bitcast=True
-        )
-        return _e2m1_decode(code) * sf.to(tl.float32)
-    else:
-        return tl.load(base + channels * stride_d)
+    # Load compact payloads/scales before expanding values for the dot operand.
+    rows = tl.arange(0, ROWS).to(tl.int64)
+    packed = tl.load(
+        base + rows[:, None] * stride_row + tl.arange(0, HEAD_DIM // 2)[None, :]
+    )
+    scales = tl.load(
+        base
+        + rows[:, None] * stride_row
+        + HEAD_DIM // 2
+        + tl.arange(0, HEAD_DIM // 16)[None, :]
+    )
+    return _nvfp4_decode_rows(packed, scales, ROWS, HEAD_DIM // 2)
 
 
 @triton.jit
@@ -172,13 +175,24 @@ def _prefill_block_score_kernel(
         block = key_start // BLOCK_K
         page = tl.load(block_table_row + block).to(tl.int64)
         key_positions = key_start + key_offsets
-        key = _load_index_key(
-            index_k_cache + page * stride_k_page + key_offsets[None, :] * stride_k_pos,
-            dims[:, None],
-            stride_k_d,
-            head_dim,
-            FP4,
-        ).to(query.dtype)
+        if FP4:
+            key = (
+                _load_nvfp4_index_rows(
+                    index_k_cache + page * stride_k_page,
+                    stride_k_pos,
+                    head_dim,
+                    BLOCK_K,
+                )
+                .trans()
+                .to(query.dtype)
+            )
+        else:
+            key = tl.load(
+                index_k_cache
+                + page * stride_k_page
+                + key_offsets[None, :] * stride_k_pos
+                + dims[:, None] * stride_k_d
+            ).to(query.dtype)
         logits = tl.dot(query, key, out_dtype=tl.float32) * scale
         logits = tl.where(
             query_positions[:, None] >= key_positions[None, :],
@@ -273,13 +287,17 @@ def _decode_block_score_kernel(
     for block in tl.range(chunk_start, chunk_end):
         page = tl.load(block_table_row + block).to(tl.int64)
         key_positions = block * BLOCK_K + key_offsets
-        key = _load_index_key(
-            index_k_cache + page * stride_k_page + key_offsets[:, None] * stride_k_pos,
-            dims[None, :],
-            stride_k_d,
-            head_dim,
-            FP4,
-        ).to(query.dtype)
+        if FP4:
+            key = _load_nvfp4_index_rows(
+                index_k_cache + page * stride_k_page, stride_k_pos, head_dim, BLOCK_K
+            ).to(query.dtype)
+        else:
+            key = tl.load(
+                index_k_cache
+                + page * stride_k_page
+                + key_offsets[:, None] * stride_k_pos
+                + dims[None, :] * stride_k_d
+            ).to(query.dtype)
         logits = tl.dot(key, query, out_dtype=tl.float32) * scale
         logits = tl.where(
             (key_positions[:, None] < visible_lens[None, :]) & query_mask[None, :],
