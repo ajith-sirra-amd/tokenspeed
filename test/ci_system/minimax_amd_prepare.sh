@@ -163,6 +163,8 @@ if [[ "$stage" == tests ]]; then
     devices=(--device /dev/kfd --device /dev/dri --shm-size 16g)
 fi
 log_file="$result_dir/$stage.log"
+# Create in the parent before the heartbeat can race child redirection.
+: > "$log_file"
 docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
     "${devices[@]}" "${source_mount[@]}" \
     --mount "type=bind,src=$environment_dir,dst=/runner-env" \
