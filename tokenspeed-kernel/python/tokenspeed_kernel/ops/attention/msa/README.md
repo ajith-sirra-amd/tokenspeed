@@ -26,3 +26,18 @@ and the existing NVIDIA leaves remain available.
 Kernel tests cover byte-exact BF16/FP8 conversion, offsets beyond 2 GiB,
 prefill selection, decode widths one and four, multiple index heads, graph
 replay, and changing batch sizes without compilation.
+
+### Index storage timing experiment
+
+`test/ci_system/minimax_amd_fp4_index_probe.py` compares BF16 and NVFP4
+index storage at 8K and 128K context, with one local index head (TP4 for
+MiniMax). It exercises four-token decode and a total of 2048 prefill tokens,
+using one or sixteen requests. Both arms use the same decoded key values;
+sorted selected blocks must match exactly before timing.
+
+Five rounds alternate the order of twenty graph replays per arm. The report
+retains every timing and the median latency change. These are warm-cache
+timings of the complete index operation (write, score and Top-K), not serving
+throughput or evidence about the main KV cache. The standalone experiment
+uses ordinary temporary Torch tensors; it does not change runtime allocations
+or kernel selection.

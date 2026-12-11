@@ -458,6 +458,28 @@ def main() -> None:
     )
     if not all(result["success"] for result in results):
         raise SystemExit(1)
+    if args.phase == "kernels" and os.environ["MINIMAX_INDEX_CACHE_DTYPE"] == "nvfp4":
+        environment = dict(
+            os.environ,
+            ROCR_VISIBLE_DEVICES=str(eligible[0]),
+            HIP_VISIBLE_DEVICES="0",
+            CUDA_VISIBLE_DEVICES="0",
+        )
+        with (args.output / "fp4-index-probe.log").open("w") as log:
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "test.ci_system.minimax_amd_fp4_index_probe",
+                    "--output",
+                    str(args.output / "fp4-index-probe.json"),
+                ],
+                env=environment,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                check=True,
+                timeout=600,
+            )
     if args.phase in (
         "smoke",
         "accuracy",
