@@ -43,13 +43,15 @@ def _e2m1_encode(x):
 
 @triton.jit
 def _e2m1_decode(code):
+    code = code.to(tl.uint32)
     a = code & 7
-    value = tl.where(
-        a < 4,
-        a.to(tl.float32) * 0.5,
-        tl.where(a == 4, 2.0, tl.where(a == 5, 3.0, tl.where(a == 6, 4.0, 6.0))),
-    )
-    return tl.where((code & 8) != 0, -value, value)
+    # Normal E2M1 values map directly into IEEE FP32 exponent/mantissa bits.
+    # Twice the exponent-bias difference gives (127 - 1) * 2 = 252; the
+    # one mantissa bit occupies FP32 bit 22.
+    # Codes 0 and 1 are the exceptions (0 and 0.5); restore the sign as bits
+    # so negative zero is preserved without a chain of floating-point selects.
+    bits = tl.where(a < 2, (a & 1) * 0x3F000000, (a + 252) << 22)
+    return (bits | ((code & 8) << 28)).to(tl.float32, bitcast=True)
 
 
 @triton.jit

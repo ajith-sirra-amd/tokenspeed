@@ -22,11 +22,13 @@
 
 import pytest
 import torch
+from tokenspeed_kernel._triton import tl, triton
 from tokenspeed_kernel.numerics.torch.attention.msa import torch_msa_select_blocks
 from tokenspeed_kernel.ops.attention.msa._triton.indexer import (
     _store_index_k_kernel,
     minimax_indexer,
 )
+from tokenspeed_kernel.ops.quantization._triton_mxfp4 import _e2m1_decode
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="requires GPU")
 
@@ -188,3 +190,61 @@ def test_nvfp4_index_prefill_and_decode_graph(heads, query_len):
                 assert set(output[row, h, : expected.numel()].tolist()) == set(
                     expected.tolist()
                 )
+
+
+@triton.jit
+def _decode_e2m1_test(codes, output):
+    offsets = tl.arange(0, 256)
+    decoded = _e2m1_decode(tl.load(codes + offsets))
+    tl.store(output + offsets, decoded)
+
+
+def test_e2m1_decode_preserves_all_codes_and_signed_zero():
+    codes = torch.arange(256, device="cuda", dtype=torch.int32).to(torch.uint8)
+    output = torch.empty(256, device="cuda", dtype=torch.float32)
+    _decode_e2m1_test[(1,)](codes, output)
+    levels = torch.tensor([0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0], device="cuda")
+    expected = levels[(codes & 7).long()] * torch.where((codes & 8) != 0, -1.0, 1.0)
+    torch.testing.assert_close(
+        output.view(torch.int32), expected.view(torch.int32), rtol=0, atol=0
+    )
+
+
+@triton.jit
+def _decode_scaled_e2m1_test(scales, output):
+    offsets = tl.arange(0, 2048)
+    code = offsets // 128
+    scale = tl.load(scales + offsets % 128).to(tl.float8e4nv, bitcast=True)
+    tl.store(output + offsets, _e2m1_decode(code) * scale.to(tl.float32))
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+def test_e2m1_decode_matches_all_positive_e4m3_scales(dtype):
+    scales = torch.arange(128, device="cuda", dtype=torch.uint8)
+    output = torch.empty((16, 128), device="cuda", dtype=dtype)
+    _decode_scaled_e2m1_test[(1,)](scales, output)
+    levels = torch.tensor(
+        [
+            0.0,
+            0.5,
+            1.0,
+            1.5,
+            2.0,
+            3.0,
+            4.0,
+            6.0,
+            -0.0,
+            -0.5,
+            -1.0,
+            -1.5,
+            -2.0,
+            -3.0,
+            -4.0,
+            -6.0,
+        ],
+        device="cuda",
+    )
+    expected = (levels[:, None] * scales.view(torch.float8_e4m3fn).float()[None, :]).to(
+        dtype
+    )
+    torch.testing.assert_close(output, expected, rtol=0, atol=0, equal_nan=True)

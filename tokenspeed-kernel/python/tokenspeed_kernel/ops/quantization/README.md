@@ -151,3 +151,10 @@ full BF16 staging tensor. Its outputs are row-major; provider-specific weight
 shuffling is a separate load step. This is an enablement component, not yet a
 registered MiniMax AMD MoE execution path. Correctness and performance must be
 validated on the runner before connecting it to model loading.
+
+The shared Triton E2M1 decoder constructs IEEE FP32 bits directly for normal
+values and handles the zero/half-value codes explicitly. The sign bit is
+preserved, including negative zero. This is a portable scalar codec change,
+not native FP4 matrix multiplication. GPU regression coverage checks every
+nibble value, all upper-byte aliases, and all nonnegative E4M3 scale encodings
+(including the NaN encoding) before index-operation timings are collected.
