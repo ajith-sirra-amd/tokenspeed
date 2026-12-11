@@ -182,6 +182,7 @@ def _msa_server_args(**overrides) -> SimpleNamespace:
     args = dict(
         device="cuda",
         kv_cache_dtype="fp8_e4m3",
+        msa_index_cache_dtype="bfloat16",
         kv_cache_quant_method="none",
         speculative_algorithm=None,
         speculative_num_draft_tokens=1,
@@ -220,9 +221,12 @@ def test_msa_config_kv_cache_dtype_guards() -> None:
         )
 
 
+@pytest.mark.parametrize("index_dtype", ["bfloat16", "nvfp4"])
 @pytest.mark.parametrize("dense_backend", [None, "triton"])
 @pytest.mark.parametrize("threshold", [0.0, 0.1])
-def test_msa_binds_real_dense_and_sparse_leaves(dense_backend, threshold) -> None:
+def test_msa_binds_real_dense_and_sparse_leaves(
+    dense_backend, threshold, index_dtype
+) -> None:
     from tokenspeed.runtime.layers.attention.backends.paged.msa import (
         MSAHybridAttnBackend,
     )
@@ -238,6 +242,7 @@ def test_msa_binds_real_dense_and_sparse_leaves(dense_backend, threshold) -> Non
     model_config = _msa_model_config()
     args = _msa_server_args(
         attention_backend=dense_backend,
+        msa_index_cache_dtype=index_dtype,
         skip_softmax_threshold=threshold,
         kv_cache_dtype="bfloat16",
         kv_offload_config=None,
@@ -264,6 +269,14 @@ def test_msa_binds_real_dense_and_sparse_leaves(dense_backend, threshold) -> Non
     pool = create_cache_pool(
         setup.spec, config, arena, num_layers=model_config.num_attention_layers, rank=0
     )
+    for layer_id in spec.sparse_layer_ids:
+        index = pool.get_index_k_buffer(layer_id)
+        width = spec.index_head_dim
+        if index_dtype == "nvfp4":
+            assert index.dtype == torch.uint8
+            assert index.shape[-1] == width // 2 + width // 16
+        else:
+            assert index.dtype == torch.bfloat16 and index.shape[-1] == width
     backend = MSAHybridAttnBackend(config, spec)
     # Binding constructs the real leaves; model-only tests missed this startup
     # boundary and allowed an MSAConfig to reach the MHA constructor.

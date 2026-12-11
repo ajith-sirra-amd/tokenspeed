@@ -428,6 +428,23 @@ def main() -> None:
         suites = (
             sampling_suites if args.phase == "kernels" else suites + sampling_suites
         )
+    if os.environ["MINIMAX_INDEX_CACHE_DTYPE"] == "nvfp4":
+        fp4_suites = [
+            ("nvfp4-index", ["ops/test_msa_nvfp4_index.py"]),
+            (
+                "nvfp4-cache-layout",
+                [
+                    str(Path("test/runtime/models/test_minimax_m3.py").resolve()),
+                    "-k",
+                    "msa",
+                ],
+            ),
+        ]
+        suites = (
+            fp4_suites
+            if args.phase == "kernels" and os.environ["MINIMAX_DECODING"] != "dspark_sa"
+            else suites + fp4_suites
+        )
     lanes = [suites[i :: len(eligible)] for i in range(len(eligible))]
     with ThreadPoolExecutor(max_workers=len(eligible)) as pool:
         futures = [
@@ -463,6 +480,8 @@ def main() -> None:
                     sys.executable,
                     "-m",
                     "test.ci_system.minimax_amd_smoke",
+                    "--index-cache-dtype",
+                    os.environ["MINIMAX_INDEX_CACHE_DTYPE"],
                     "--decoding",
                     os.environ["MINIMAX_DECODING"],
                     "--validation",

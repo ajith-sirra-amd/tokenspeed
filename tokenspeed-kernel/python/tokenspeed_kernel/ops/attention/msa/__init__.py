@@ -29,6 +29,7 @@ from tokenspeed_kernel.profiling import ShapeCapture, kernel_scope
 from tokenspeed_kernel.selection import select_kernel
 from tokenspeed_kernel.signature import (
     MXFP8_BLOCK_SCALE,
+    NVFP4_BLOCK_SCALE,
     dense_tensor_format,
     format_signature,
     tensor_format,
@@ -43,7 +44,14 @@ MXFP8_ATTENTION_BLOCK_SCALE = MXFP8_BLOCK_SCALE
 
 def _attention_format_signature(**roles: torch.Tensor):
     return format_signature(
-        **{role: dense_tensor_format(tensor.dtype) for role, tensor in roles.items()}
+        **{
+            role: (
+                tensor_format("nvfp4", torch.uint8, scale=NVFP4_BLOCK_SCALE)
+                if role == "index_k_cache" and tensor.dtype == torch.uint8
+                else dense_tensor_format(tensor.dtype)
+            )
+            for role, tensor in roles.items()
+        }
     )
 
 

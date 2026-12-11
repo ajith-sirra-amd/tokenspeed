@@ -48,6 +48,7 @@ def test_rejects_invalid_or_unused_host_cache_backend(
             benchmark_concurrencies=(8, 64),
             tp=4,
             host_cache_io=backend,
+            index_cache_dtype="bfloat16",
         )
 
 
@@ -187,4 +188,5 @@ def test_sa_synthetic_cannot_qualify_accuracy(tmp_path, validation):
             benchmark_concurrencies=(16,),
             tp=4,
             host_cache_io="direct",
+            index_cache_dtype="bfloat16",
         )

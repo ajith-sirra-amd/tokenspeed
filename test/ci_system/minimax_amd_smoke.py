@@ -187,7 +187,10 @@ def run_smoke(
     benchmark_concurrencies: tuple[int, ...],
     tp: int,
     host_cache_io: str,
+    index_cache_dtype: str,
 ) -> None:
+    if index_cache_dtype not in ("bfloat16", "nvfp4"):
+        raise ValueError(f"Unsupported index cache dtype: {index_cache_dtype}")
     if decoding == "dspark_sa" and validation not in (
         "benchmark",
         "profile",
@@ -234,6 +237,8 @@ def run_smoke(
         "bfloat16",
         "--kv-cache-dtype",
         "fp8_e4m3",
+        "--msa-index-cache-dtype",
+        index_cache_dtype,
         "--attention-backend",
         attention_backend(),
         "--moe-backend",
@@ -531,6 +536,9 @@ def run_smoke(
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
+        "--index-cache-dtype", choices=("bfloat16", "nvfp4"), required=True
+    )
+    parser.add_argument(
         "--decoding", choices=("target", "dspark", "dspark_sa"), required=True
     )
     parser.add_argument("--cache-dir", type=Path, required=True)
@@ -577,6 +585,7 @@ def main() -> None:
         benchmark_concurrencies=args.benchmark_concurrencies,
         tp=args.tensor_parallel_size,
         host_cache_io=args.host_cache_io,
+        index_cache_dtype=args.index_cache_dtype,
     )
 
 

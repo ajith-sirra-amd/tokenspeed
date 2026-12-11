@@ -89,6 +89,7 @@ def test_triton_synthetic_chain_graph_replay(monkeypatch, length, route):
     draft_probs[:, :, 64:] = 1 / 64
     info = SamplingBatchInfo(
         req_pool_indices=torch.arange(2, 66, device="cuda"),
+        valid_cache_lengths=torch.arange(67, dtype=torch.int32, device="cuda"),
         draft_probs=draft_probs,
         batch_row_offset=1,
         vocab_size=128,
