@@ -26,12 +26,84 @@ from tokenspeed_kernel._triton import tl, triton
 from tokenspeed_kernel.numerics.torch.attention.msa import torch_msa_select_blocks
 from tokenspeed_kernel.ops.attention.msa._triton.indexer import (
     _load_nvfp4_index_rows,
+    _prefill_block_score_kernel,
     _store_index_k_kernel,
     minimax_indexer,
 )
 from tokenspeed_kernel.ops.quantization._triton_mxfp4 import _e2m1_decode
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="requires GPU")
+
+
+@pytest.mark.parametrize("fp4", [False, True])
+@pytest.mark.parametrize("heads", [1, 2])
+@pytest.mark.parametrize("chunks", [2, 8, 16])
+def test_prefill_key_partitions_match_unsplit_graph(fp4, heads, chunks):
+    torch.manual_seed(812)
+    batch, pages, dim = 3, 64, 128
+    source = torch.randn(batch * pages * 128, dim, device="cuda", dtype=torch.bfloat16)
+    packed, dense = _reference(source)
+    cache = (packed if fp4 else dense).view(batch * pages, 128, -1)
+    table = torch.randperm(batch * pages, device="cuda", dtype=torch.int32).view(
+        batch, pages
+    )
+    lengths = torch.tensor([129, 65, 0], device="cuda", dtype=torch.int32)
+    cu = torch.tensor([0, 129, 194, 194], device="cuda", dtype=torch.int32)
+    seq = torch.tensor([4093, 8191, 0], device="cuda", dtype=torch.int32)
+    prefix = seq - lengths
+    queries = torch.randn(194, heads, dim, device="cuda", dtype=torch.bfloat16)
+    scores = [
+        torch.full((194, heads, pages), -float("inf"), device="cuda") for _ in range(2)
+    ]
+
+    def launch(output, partitions):
+        output.fill_(-float("inf"))
+        _prefill_block_score_kernel[(3, batch * heads, partitions)](
+            queries,
+            cache,
+            output,
+            table,
+            cu,
+            seq,
+            prefix,
+            heads,
+            dim**-0.5,
+            init_blocks=1,
+            local_blocks=2,
+            stride_q_n=queries.stride(0),
+            stride_q_h=queries.stride(1),
+            stride_q_d=queries.stride(2),
+            stride_k_page=cache.stride(0),
+            stride_k_pos=cache.stride(1),
+            stride_k_d=cache.stride(2),
+            stride_s_n=output.stride(0),
+            stride_s_h=output.stride(1),
+            stride_s_b=output.stride(2),
+            stride_bt_b=table.stride(0),
+            head_dim=dim,
+            FP4=fp4,
+            num_chunks=partitions,
+            BLOCK_Q=64,
+            BLOCK_K=128,
+            num_warps=8,
+            num_stages=2,
+        )
+
+    stream = torch.cuda.Stream()
+    stream.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(stream):
+        launch(scores[0], 1)
+        launch(scores[1], chunks)
+    torch.cuda.current_stream().wait_stream(stream)
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        launch(scores[0], 1)
+        launch(scores[1], chunks)
+    for contexts in ([4093, 8191, 0], [129, 65, 0], [2045, 517, 0]):
+        seq.copy_(torch.tensor(contexts, device="cuda", dtype=torch.int32))
+        prefix.copy_(seq - lengths)
+        graph.replay()
+        torch.testing.assert_close(scores[1], scores[0], rtol=0, atol=0)
 
 
 def _reference(x):

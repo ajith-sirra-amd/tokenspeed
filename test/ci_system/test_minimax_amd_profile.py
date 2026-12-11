@@ -25,16 +25,23 @@ import json
 import os
 import subprocess
 import sys
+import threading
+from concurrent.futures import Future, ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 from minimax_amd_profile import (
     check_profile_started,
+    collect_stage_traces,
     profile_step_budget,
     read_trace,
+    require_separate_stages,
     runtime_inventory,
+    stream_profile_request,
     summarize_forwards,
     summarize_kernels,
+    wait_for_decode_wave,
 )
 
 
@@ -380,3 +387,136 @@ def test_prefill_capture_preserves_mixed_prefill_decode_batches(tmp_path):
     assert batch["mode"] == "MIXED"
     assert batch["scheduled_requests"] == 2
     assert batch["num_extends"] == 1
+
+
+@pytest.mark.parametrize("wrong_mode", ["DECODE", "MIXED"])
+def test_separate_windows_reject_interleaved_prefill(tmp_path, wrong_mode):
+    path = cpu_stage_trace(
+        tmp_path,
+        "EXTEND",
+        [
+            forward_event(
+                mode="EXTEND", num_extends=1, input_lengths=[1], prefix_lengths=[131072]
+            ),
+            forward_event(
+                mode=wrong_mode, num_extends=0, input_lengths=[1], prefix_lengths=[]
+            ),
+        ],
+    )
+    summary = summarize_forwards([path], expected_ranks=1, expected_stages=("EXTEND",))
+    with pytest.raises(ValueError, match="Interleaved"):
+        require_separate_stages(summary, concurrency=16)
+
+
+@pytest.mark.parametrize("batch", [1, 15, 16])
+def test_decode_capture_requires_actual_full_concurrency(tmp_path, batch):
+    path = cpu_stage_trace(
+        tmp_path,
+        "DECODE",
+        [
+            forward_event(
+                mode="DECODE",
+                num_extends=0,
+                input_lengths=[4] * batch,
+                prefix_lengths=[],
+            )
+        ],
+    )
+    summary = summarize_forwards([path], expected_ranks=1, expected_stages=("DECODE",))
+    if batch == 16:
+        require_separate_stages(summary, concurrency=16)
+    else:
+        with pytest.raises(ValueError, match="preserve C16"):
+            require_separate_stages(summary, concurrency=16)
+
+
+def test_collect_separate_traces_preserves_raw_and_rejects_overwrites(tmp_path):
+    raw, dest = tmp_path / "raw", tmp_path / "traces"
+    raw.mkdir()
+    dest.mkdir()
+    for suffix in (".trace.json.gz", ".proton.chrome_trace"):
+        path = raw / f"capture-TP0{suffix}"
+        path.write_bytes(b"raw capture bytes")
+    collect_stage_traces(raw, dest, stage="DECODE", tp=1)
+    assert len(list(raw.iterdir())) == 2
+    assert all(p.read_bytes() == b"raw capture bytes" for p in dest.iterdir())
+    assert {p.name for p in dest.iterdir()} == {
+        "capture-TP0-DECODE.trace.json.gz",
+        "capture-TP0-DECODE.proton.chrome_trace",
+    }
+    with pytest.raises(ValueError, match="overwrite"):
+        collect_stage_traces(raw, dest, stage="DECODE", tp=1)
+
+
+def test_decode_readiness_rejects_failed_or_retired_requests():
+    started = threading.Event()
+    started.set()
+    failed = Future()
+    failed.set_exception(RuntimeError("server error"))
+    with pytest.raises(RuntimeError, match="server error"):
+        wait_for_decode_wave([failed], [started], timeout=1)
+    retired = Future()
+    retired.set_result({})
+    with pytest.raises(ValueError, match="finished before"):
+        wait_for_decode_wave([retired], [started], timeout=1)
+    with pytest.raises(TimeoutError, match="did not produce content"):
+        wait_for_decode_wave([Future()], [threading.Event()], timeout=0)
+
+
+def test_stream_content_barrier_and_final_usage_over_http():
+    release = threading.Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.write(b'data: {"choices":[{"text":"hello"}]}\n\n')
+            self.wfile.flush()
+            if not release.wait(5):
+                return
+            result = {
+                "choices": [{"finish_reason": "length"}],
+                "usage": {
+                    "prompt_tokens": len(body["prompt"]),
+                    "completion_tokens": body["max_tokens"],
+                },
+            }
+            self.wfile.write(f"data: {json.dumps(result)}\n\ndata: [DONE]\n\n".encode())
+            self.wfile.flush()
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            ready = [threading.Event(), threading.Event()]
+            futures = [
+                pool.submit(
+                    stream_profile_request,
+                    f"http://127.0.0.1:{server.server_port}",
+                    [1, 2, 3],
+                    512,
+                    event,
+                )
+                for event in ready
+            ]
+            try:
+                wait_for_decode_wave(futures, ready, timeout=3)
+                assert all(event.is_set() for event in ready)
+                assert not any(future.done() for future in futures)
+            finally:
+                release.set()
+            assert all(
+                future.result()["usage"]["completion_tokens"] == 512
+                for future in futures
+            )
+    finally:
+        release.set()
+        server.shutdown()
+        server.server_close()
+        thread.join()

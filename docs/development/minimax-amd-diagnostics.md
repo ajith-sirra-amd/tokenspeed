@@ -200,16 +200,28 @@ not establish identical device shapes. CPU instrumentation adds overhead, so
 any timing comparison requires both branches to use the same instrumentation;
 the older Proton-only measurements remain a separate series.
 
-The FP4-index profiling experiment selects concurrency with the workflow's
-`agentic_concurrency` input. It preserves the 128K prefix, 1K new input tokens,
-and 64 output tokens. Capture length is capped to one wave's prefill work and
-12 forwards per stage: C16 with chunk 2048 requests at most eight forwards per
-stage. The profiler switches to decode at the first pure decode forward, so
-adding more request waves would not extend the initial prefill capture.
-`profile-workload.json` records the requested cap and `forward-summary.json`
-records the actual batches. Every TP rank must still contain real device
-kernel events for both stages. This is a hotspot diagnostic; its timings do
-not replace the unprofiled serving benchmark.
+The FP4-index diagnostic selects concurrency with `agentic_concurrency` and
+uses separate workload windows with `profile_by_stage=false`. Automatic stage
+switching is unsafe when the scheduler alternates prefill and decode: a later
+prefill can stop a decode capture under the prefill filename.
+
+The first window submits a fresh wave with a 128K cached prefix, 1K new tokens,
+and one output token per request. It explicitly stops after that prefill-only
+wave drains. The second wave reuses those warmed prompts and streams 512 output
+tokens. Capture starts only after every request produces content, while none
+has finished. Its step-count limit records up to eight decode forwards at C16
+with chunk 2048 (at most twelve for other settings). No new requests arrive
+within this window. CPU annotations must show pure EXTEND in the first window
+and pure DECODE at the full requested concurrency in the second; otherwise the
+diagnostic fails instead of reporting mislabeled timings.
+
+`raw-traces/` preserves each original capture. `traces/` contains copies labeled
+with the explicitly requested window; existing copies cannot be overwritten.
+`profile-command.json`, `profile-workload.json` and `forward-summary.json` retain
+the actual commands, workload and scheduled batches. Every TP rank must contain
+real GPU events in both windows. The earlier interleaved captures are a separate,
+failed series; do not compare their stage totals with these windows. This is a
+hotspot diagnostic, not an unprofiled serving benchmark.
 
 After million-token retrieval and Host L2 checks pass, `agentic` runs the stock
 `agentx-harness==1.0.14` executable at C64 with a 3,600-second measurement window.

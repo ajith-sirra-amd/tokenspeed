@@ -136,6 +136,7 @@ def _prefill_block_score_kernel(
     stride_bt_b,
     head_dim: tl.constexpr,
     FP4: tl.constexpr,
+    num_chunks: tl.constexpr,
     BLOCK_Q: tl.constexpr,
     BLOCK_K: tl.constexpr,
 ):
@@ -171,7 +172,12 @@ def _prefill_block_score_kernel(
         prefix_len + (query_tile + 1) * BLOCK_Q,
     )
 
-    for key_start in tl.range(0, visible_end, BLOCK_K):
+    # Block scores are independent; split the visible keys without a reduction.
+    visible_blocks = tl.cdiv(visible_end, BLOCK_K)
+    blocks_per_chunk = tl.cdiv(visible_blocks, num_chunks)
+    first_block = tl.program_id(2) * blocks_per_chunk
+    last_block = tl.minimum(first_block + blocks_per_chunk, visible_blocks)
+    for key_start in tl.range(first_block * BLOCK_K, last_block * BLOCK_K, BLOCK_K):
         block = key_start // BLOCK_K
         page = tl.load(block_table_row + block).to(tl.int64)
         key_positions = key_start + key_offsets
@@ -600,8 +606,17 @@ def minimax_indexer(
             device=index_q.device,
         )
         block_q = 64
+        # With chunked prefill, few query tiles each scan a long history. Add
+        # bounded key partitions to occupy the device; keep their count bucketed.
+        query_tiles = max(1, triton.cdiv(tokens, block_q) * num_heads)
+        num_chunks = min(
+            16,
+            triton.next_power_of_2(
+                triton.cdiv(current_platform().sm_count, query_tiles)
+            ),
+        )
         _prefill_block_score_kernel[
-            (triton.cdiv(int(max_query_len), block_q), batch * num_heads)
+            (triton.cdiv(int(max_query_len), block_q), batch * num_heads, num_chunks)
         ](
             index_q,
             cache_pages,
@@ -626,6 +641,7 @@ def minimax_indexer(
             stride_bt_b=block_table.stride(0),
             head_dim=head_dim,
             FP4=fp4,
+            num_chunks=num_chunks,
             BLOCK_Q=block_q,
             BLOCK_K=SPARSE_BLOCK_SIZE,
             num_warps=8,

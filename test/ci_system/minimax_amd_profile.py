@@ -27,7 +27,10 @@ import gzip
 import json
 import random
 import re
+import shutil
+import threading
 import time
+import urllib.request
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -271,6 +274,95 @@ def profile_step_budget(
     return min(max_steps, (tokens + prefill_chunk_size - 1) // prefill_chunk_size)
 
 
+def require_separate_stages(forwards: dict, *, concurrency: int) -> None:
+    """Reject mixed windows and decode captures below the requested batch size."""
+    for capture in forwards["captures"]:
+        stage = capture["stage"]
+        for forward in capture["forwards"]:
+            if forward["mode"] != stage:
+                raise ValueError(f"Interleaved {forward['mode']} in {stage} capture")
+            count = forward["scheduled_requests"]
+            if stage == "EXTEND" and forward["num_extends"] != count:
+                raise ValueError("Prefill capture contains decoding requests")
+            if stage == "DECODE" and (
+                forward["num_extends"] != 0 or count != concurrency
+            ):
+                raise ValueError(f"Decode capture did not preserve C{concurrency}")
+
+
+def stream_profile_request(
+    base: str, prompt: list[int], max_tokens: int, started: threading.Event
+) -> dict:
+    """Signal readiness only after generated content arrives, then drain the SSE."""
+    from test.ci_system.minimax_amd_paths import check_usage, stream_events
+
+    body = {
+        "model": "minimax-m3.1-flash",
+        "prompt": prompt,
+        "temperature": 0,
+        "max_tokens": max_tokens,
+        "min_tokens": max_tokens,
+        "ignore_eos": True,
+        "stream": True,
+        "stream_options": {"include_usage": True},
+    }
+    request = urllib.request.Request(
+        f"{base}/v1/completions",
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    before = time.monotonic()
+    usage = None
+    finished = False
+    with urllib.request.urlopen(request, timeout=180) as response:
+        for event in stream_events(response):
+            if any(choice.get("text") for choice in event.get("choices", [])):
+                started.set()
+            if event.get("usage"):
+                usage = event["usage"]
+            finished |= any(
+                choice.get("finish_reason") == "length"
+                for choice in event.get("choices", [])
+            )
+    if usage is None or not finished or not started.is_set():
+        raise ValueError("Profile stream omitted content, usage or the length limit")
+    check_usage(usage, prompt_tokens=len(prompt), output_tokens=max_tokens)
+    return {"elapsed_seconds": time.monotonic() - before, "usage": usage}
+
+
+def wait_for_decode_wave(futures, started, *, timeout: float) -> None:
+    """All requests must be generating, with none already finished or failed."""
+    deadline = time.monotonic() + timeout
+    while True:
+        for future in futures:
+            if future.done():
+                future.result()  # Preserve an actual client failure.
+                raise ValueError("A request finished before the decode capture")
+        if all(event.is_set() for event in started):
+            return
+        if time.monotonic() >= deadline:
+            raise TimeoutError("The full decode wave did not produce content")
+        time.sleep(0.01)
+
+
+def collect_stage_traces(raw: Path, destination: Path, *, stage: str, tp: int) -> None:
+    """Keep raw traces and copy explicitly delimited windows with stage labels."""
+    for suffix in (".trace.json.gz", ".proton.chrome_trace"):
+        paths = sorted(raw.glob(f"*{suffix}"))
+        ranks = set()
+        for path in paths:
+            match = re.fullmatch(r"(.+-TP(\d+))" + re.escape(suffix), path.name)
+            if match is None or int(match[2]) in ranks:
+                raise ValueError(f"Unexpected raw trace: {path}")
+            ranks.add(int(match[2]))
+            target = destination / f"{match[1]}-{stage}{suffix}"
+            if target.exists():
+                raise ValueError(f"Refusing to overwrite trace: {target}")
+            shutil.copyfile(path, target)
+        if ranks != set(range(tp)):
+            raise ValueError(f"Missing {stage} ranks for {suffix}: {ranks}")
+
+
 def profile_server(
     base: str,
     output: Path,
@@ -292,7 +384,7 @@ def profile_server(
     rng = random.Random(42)
     prefix_tokens = 131072
     input_tokens = prefix_tokens + 1024
-    profile_output_tokens = 64
+    profile_output_tokens = 512
     capture_steps = profile_step_budget(
         concurrency=concurrency,
         new_tokens=input_tokens - prefix_tokens,
@@ -310,7 +402,12 @@ def profile_server(
         "profile_output_tokens": profile_output_tokens,
         "prefill_chunk_size": prefill_chunk_size,
         "capture_steps_per_stage": capture_steps,
-        "scope": f"Up to {capture_steps} forwards per stage reading a 128K shared prefix. Actual prefill/decode counts are recorded in forward-summary.json; long-context kernel diagnostic, not benchmark throughput.",
+        "scope": (
+            "Separate prefill-only and fully admitted decode waves reading a "
+            "128K shared prefix. Prefill requests produce one token; decode "
+            f"captures up to {capture_steps} forwards at C{concurrency}. "
+            "Actual counts are retained; diagnostic, not benchmark throughput."
+        ),
     }
     (output / "profile-workload.json").write_text(json.dumps(plan, indent=2))
 
@@ -335,42 +432,83 @@ def profile_server(
             raise ValueError("Profile request did not preserve token lengths")
         return {"elapsed_seconds": time.monotonic() - before, "response": response}
 
-    def workload(max_tokens: int) -> list[dict]:
-        prompts = [
+    def prompts() -> list[list[int]]:
+        return [
             prefix + rng.choices(allowed, k=input_tokens - prefix_tokens)
             for _ in range(concurrency)
         ]
+
+    def workload(inputs: list[list[int]], max_tokens: int) -> list[dict]:
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
-            return list(pool.map(lambda prompt: send(prompt, max_tokens), prompts))
+            return list(pool.map(lambda prompt: send(prompt, max_tokens), inputs))
 
     # Warm the common prefix and high-concurrency kernels outside the capture.
     send(prefix, 1)
-    warmup = workload(16)
+    warmup = workload(prompts(), 16)
     (output / "profile-warmup.json").write_text(json.dumps(warmup, indent=2))
     (output / "profile-runtime.json").write_text(
         json.dumps(runtime_inventory(), indent=2)
     )
     trace_dir = output / "traces"
-    capture = {
-        "output_dir": str(trace_dir),
-        "activities": ["CPU", "PROTON"],
-        "num_steps": capture_steps,
-        "profile_by_stage": True,
-        "with_stack": False,
-        "record_shapes": True,
-    }
-    (output / "profile-command.json").write_text(json.dumps(capture, indent=2))
-    response = request_json(f"{base}/start_profile", capture, timeout=120)
-    (output / "profile-start.json").write_text(json.dumps(response, indent=2))
-    check_profile_started(response)
-    results = workload(profile_output_tokens)
-    (output / "profile-requests.json").write_text(json.dumps(results, indent=2))
+    trace_dir.mkdir()
+    commands = {}
+
+    def start(stage: str, num_steps: int | None) -> Path:
+        raw = output / "raw-traces" / stage
+        capture = {
+            "output_dir": str(raw),
+            "activities": ["CPU", "PROTON"],
+            "num_steps": num_steps,
+            "profile_by_stage": False,
+            "with_stack": False,
+            "record_shapes": True,
+        }
+        commands[stage] = capture
+        (output / "profile-command.json").write_text(json.dumps(commands, indent=2))
+        response = request_json(f"{base}/start_profile", capture, timeout=120)
+        (output / f"profile-start-{stage}.json").write_text(
+            json.dumps(response, indent=2)
+        )
+        check_profile_started(response)
+        return raw
+
+    # One output token retires every prefill request without a decode forward.
+    # Keep the complete wave, then explicitly close this independent window.
+    inputs = prompts()
+    raw = start("EXTEND", None)
+    prefill_results = workload(inputs, 1)
+    response = request_json(f"{base}/stop_profile", {}, timeout=120)
+    (output / "profile-stop-EXTEND.json").write_text(json.dumps(response, indent=2))
+    if response["status"] != "success":
+        raise RuntimeError(f"Prefill profiler did not stop: {response}")
+    collect_stage_traces(raw, trace_dir, stage="EXTEND", tp=tp)
+
+    # The exact prompts are now cached. Wait for generated content from every
+    # stream before starting a second window; no new requests arrive during it.
+    # The CPU trace independently requires pure decode at the requested batch.
+    started = [threading.Event() for _ in inputs]
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        futures = [
+            pool.submit(
+                stream_profile_request, base, prompt, profile_output_tokens, event
+            )
+            for prompt, event in zip(inputs, started, strict=True)
+        ]
+        wait_for_decode_wave(futures, started, timeout=60)
+        # The runtime stops before executing its target-count forward.
+        raw = start("DECODE", capture_steps + 1)
+        decode_results = [future.result() for future in futures]
+    collect_stage_traces(raw, trace_dir, stage="DECODE", tp=tp)
+    (output / "profile-requests.json").write_text(
+        json.dumps({"EXTEND": prefill_results, "DECODE": decode_results}, indent=2)
+    )
     forwards = summarize_forwards(
         sorted(trace_dir.glob("*.trace.json.gz")),
         expected_ranks=tp,
         expected_stages=("EXTEND", "DECODE"),
     )
     (output / "forward-summary.json").write_text(json.dumps(forwards, indent=2))
+    require_separate_stages(forwards, concurrency=concurrency)
     paths = sorted(trace_dir.glob("*.proton.chrome_trace"))
     summary = summarize_kernels(
         paths, expected_ranks=tp, expected_stages=("EXTEND", "DECODE")
