@@ -30,11 +30,41 @@ from pathlib import Path
 import pytest
 from minimax_amd_profile import (
     check_profile_started,
+    profile_step_budget,
     read_trace,
     runtime_inventory,
     summarize_forwards,
     summarize_kernels,
 )
+
+
+@pytest.mark.parametrize(
+    "concurrency,chunk,expected",
+    [(1, 2048, 1), (16, 2048, 8), (16, 512, 12), (64, 2048, 12)],
+)
+def test_profile_budget_fits_one_wave(concurrency, chunk, expected):
+    assert (
+        profile_step_budget(
+            concurrency=concurrency,
+            new_tokens=1024,
+            prefill_chunk_size=chunk,
+            max_steps=12,
+        )
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    "field", ["concurrency", "new_tokens", "prefill_chunk_size", "max_steps"]
+)
+@pytest.mark.parametrize("value", [0, -1, True, 1.5])
+def test_profile_budget_rejects_invalid_dimensions(field, value):
+    dimensions = dict(
+        concurrency=16, new_tokens=1024, prefill_chunk_size=2048, max_steps=12
+    )
+    dimensions[field] = value
+    with pytest.raises(ValueError, match="positive integers"):
+        profile_step_budget(**dimensions)
 
 
 def test_profile_start_accepts_the_gateway_engine_acknowledgement():

@@ -258,8 +258,28 @@ def summarize_forwards(
     }
 
 
+def profile_step_budget(
+    *, concurrency: int, new_tokens: int, prefill_chunk_size: int, max_steps: int
+) -> int:
+    """Cap the capture to one wave's prefill work; retain actual counts in traces."""
+    if any(
+        type(value) is not int or value <= 0
+        for value in (concurrency, new_tokens, prefill_chunk_size, max_steps)
+    ):
+        raise ValueError("Profile dimensions and step limit must be positive integers")
+    tokens = concurrency * new_tokens
+    return min(max_steps, (tokens + prefill_chunk_size - 1) // prefill_chunk_size)
+
+
 def profile_server(
-    base: str, output: Path, model_path: Path, *, hardware: str, tp: int
+    base: str,
+    output: Path,
+    model_path: Path,
+    *,
+    hardware: str,
+    tp: int,
+    concurrency: int,
+    prefill_chunk_size: int,
 ) -> None:
     from test.ci_system.minimax_amd_smoke import request_json
 
@@ -273,16 +293,24 @@ def profile_server(
     prefix_tokens = 131072
     input_tokens = prefix_tokens + 1024
     profile_output_tokens = 64
+    capture_steps = profile_step_budget(
+        concurrency=concurrency,
+        new_tokens=input_tokens - prefix_tokens,
+        prefill_chunk_size=prefill_chunk_size,
+        max_steps=12,
+    )
     prefix = rng.choices(allowed, k=prefix_tokens)
     plan = {
         "hardware": hardware,
         "tp": tp,
-        "concurrency": 64,
+        "concurrency": concurrency,
         "input_tokens": input_tokens,
         "shared_prefix_tokens": prefix_tokens,
         "profiler": "proton+cpu",
         "profile_output_tokens": profile_output_tokens,
-        "scope": "12 prefill and 12 decode forwards reading a 128K shared prefix; long-context kernel diagnostic, not benchmark throughput.",
+        "prefill_chunk_size": prefill_chunk_size,
+        "capture_steps_per_stage": capture_steps,
+        "scope": f"Up to {capture_steps} forwards per stage reading a 128K shared prefix. Actual prefill/decode counts are recorded in forward-summary.json; long-context kernel diagnostic, not benchmark throughput.",
     }
     (output / "profile-workload.json").write_text(json.dumps(plan, indent=2))
 
@@ -310,9 +338,9 @@ def profile_server(
     def workload(max_tokens: int) -> list[dict]:
         prompts = [
             prefix + rng.choices(allowed, k=input_tokens - prefix_tokens)
-            for _ in range(64)
+            for _ in range(concurrency)
         ]
-        with ThreadPoolExecutor(max_workers=64) as pool:
+        with ThreadPoolExecutor(max_workers=concurrency) as pool:
             return list(pool.map(lambda prompt: send(prompt, max_tokens), prompts))
 
     # Warm the common prefix and high-concurrency kernels outside the capture.
@@ -326,7 +354,7 @@ def profile_server(
     capture = {
         "output_dir": str(trace_dir),
         "activities": ["CPU", "PROTON"],
-        "num_steps": 12,
+        "num_steps": capture_steps,
         "profile_by_stage": True,
         "with_stack": False,
         "record_shapes": True,

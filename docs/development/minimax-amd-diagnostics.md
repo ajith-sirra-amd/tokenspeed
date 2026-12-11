@@ -200,6 +200,17 @@ not establish identical device shapes. CPU instrumentation adds overhead, so
 any timing comparison requires both branches to use the same instrumentation;
 the older Proton-only measurements remain a separate series.
 
+The FP4-index profiling experiment selects concurrency with the workflow's
+`agentic_concurrency` input. It preserves the 128K prefix, 1K new input tokens,
+and 64 output tokens. Capture length is capped to one wave's prefill work and
+12 forwards per stage: C16 with chunk 2048 requests at most eight forwards per
+stage. The profiler switches to decode at the first pure decode forward, so
+adding more request waves would not extend the initial prefill capture.
+`profile-workload.json` records the requested cap and `forward-summary.json`
+records the actual batches. Every TP rank must still contain real device
+kernel events for both stages. This is a hotspot diagnostic; its timings do
+not replace the unprofiled serving benchmark.
+
 After million-token retrieval and Host L2 checks pass, `agentic` runs the stock
 `agentx-harness==1.0.14` executable at C64 with a 3,600-second measurement window.
 The public dataset alias is `semianalysis_cc_traces_weka_062126`. Preparation

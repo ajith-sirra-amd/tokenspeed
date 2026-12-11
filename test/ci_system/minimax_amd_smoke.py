@@ -503,6 +503,8 @@ def run_smoke(
                     snapshot,
                     hardware=os.environ["MINIMAX_HARDWARE"],
                     tp=tp,
+                    concurrency=int(os.environ["MINIMAX_AGENTIC_CONCURRENCY"]),
+                    prefill_chunk_size=prefill_chunk_size,
                 )
             if validation == "accuracy":
                 from test.ci_system.minimax_amd_accuracy import evaluate

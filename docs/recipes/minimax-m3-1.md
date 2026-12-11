@@ -108,9 +108,13 @@ checks for forward-path host synchronization and JIT specialization after
 startup. These checks must pass before claiming upstream CI compatibility.
 
 The experimental `profile` task uses the native `/start_profile` endpoint
-with `activities: ["PROTON"]`, ROCm's `roctracer` backend and Chrome trace
-output. It captures 12 prefill and 12 decode forwards on every TP rank after
-warming an 8K shared-prefix workload at C64. It keeps the traces and reports
+with `activities: ["CPU", "PROTON"]`, ROCm's `roctracer` backend and Chrome trace
+output. The `agentic_concurrency` input sets profile concurrency. After warming
+a 128K shared prefix, each request adds 1K input tokens and generates 64 tokens.
+The capture is capped at 12 forwards per stage, further limited by one wave's
+prefill work (8 forwards at C16 with a 2048-token chunk). Stage transitions may
+end prefill capture earlier; `forward-summary.json` records actual scheduled
+batches. It keeps the traces and reports
 the ten largest sums of device kernel durations, separately for prefill and
 decode. CPU scopes and copies are excluded; a missing rank, stage or GPU
 kernel record fails the task. Summed kernel time across GPUs is not elapsed
