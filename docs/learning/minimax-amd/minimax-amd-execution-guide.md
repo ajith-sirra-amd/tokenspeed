@@ -6,8 +6,24 @@ knowledge to MiniMax; it changes how efficiently the model serves users.
 
 Start here, then read [vLLM versus TS](minimax-vllm-vs-tokenspeed.md) for the
 implementation comparison. Use [validation and reproduction](minimax-amd-bringup.md)
-for commands and test evidence. The fourth document is a short
+for commands and test evidence. Another document is a short
 [before-and-after explanation of the four PRs](minimax-amd-pr-overview.md).
+
+## Go deeper: learn the execution frameworks
+
+These three additional guides take you from the analogy to the implementation.
+They include diagrams, small math reminders, pinned source links, debugging
+checkpoints, and coding exercises. Read **vLLM first** for the broad foundation,
+then compare the same ideas in TS and SGLang.
+
+| Guide | Main focus |
+| --- | --- |
+| [vLLM: execution and coding](vllm-execution-and-coding-guide.md) | Full request lifecycle, scheduling, paged KV, model/kernels, distributed execution, profiling, and a six-stage path to writing components. |
+| [TokenSpeed: execution and coding](tokenspeed-execution-and-coding-guide.md) | Rust control loop, C++ scheduler, Python forward thread, cache ownership, kernel registry, graph execution, and MiniMax paths. |
+| [SGLang: execution and coding](sglang-execution-and-coding-guide.md) | Tokenizer/scheduler flow, radix and hierarchical caching, overlap, model runners, and backend development. |
+
+The framework guides describe their pinned source revisions; they do not update
+the older GPU validation records or establish a new cross-framework benchmark.
 
 **Reading after a long break?** Follow the pictures and the short **math reminders**
 first. Each animated flow has a still version; expand **Play the flow** to watch,
