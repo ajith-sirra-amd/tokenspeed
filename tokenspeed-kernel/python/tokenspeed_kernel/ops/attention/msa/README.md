@@ -27,6 +27,16 @@ Kernel tests cover byte-exact BF16/FP8 conversion, offsets beyond 2 GiB,
 prefill selection, decode widths one and four, multiple index heads, graph
 replay, and changing batch sizes without compilation.
 
+The prefill scorer partitions visible key blocks across independent programs.
+Each program owns a disjoint score range, so splitting requires no extra
+reduction, buffer, or allocation. The split count is a power of two, capped at
+16 and chosen from query-token tiles, local heads and the device's compute-unit
+count. Query tiles still apply their own causal limit. Both BF16 and packed
+readers use this scheduling; their numerical operations remain unchanged.
+Tests compare every score against a single-partition launch under graph replay,
+including partial pages, unequal request lengths, empty padded requests and
+changing visible context.
+
 ### Index storage timing experiment
 
 `test/ci_system/minimax_amd_fp4_index_probe.py` compares BF16 and NVFP4
