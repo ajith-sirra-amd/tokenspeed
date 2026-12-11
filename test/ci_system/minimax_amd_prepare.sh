@@ -62,8 +62,10 @@ revision=ce7f4df87d2e05262f5775f373dac4772f134041
 download_name="ts-minimax-download-${revision:0:12}"
 download_dir="$HF_HUB_CACHE/.tokenspeed-minimax-$revision"
 kernel_name="ts-minimax-kernels-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+inspect_name="ts-minimax-inspect-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+stack_name="ts-minimax-stack-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 cleanup() {
-    docker rm -f "$kernel_name" >/dev/null 2>&1 || true
+    docker rm -f "$kernel_name" "$inspect_name" "$stack_name" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -75,14 +77,14 @@ common=(--user "$(id -u):$(id -g)"
     -e PIP_RETRIES=1 -e PIP_TIMEOUT=30 -e PIP_CACHE_DIR=/tmp/pip-cache
     -e XDG_CACHE_HOME=/tmp/xdg-cache)
 if [[ "$stage" == setup ]]; then
-    docker run --rm "${common[@]}" --entrypoint python3 "$image_id" \
+    docker run --rm --name "$inspect_name" "${common[@]}" --entrypoint python3 "$image_id" \
         test/ci_system/minimax_amd_checkpoint.py inspect --output /results/environment.json
 fi
 
 if [[ "$phase" == stack ]]; then
     while IFS= read -r candidate; do
         short_id=${candidate#sha256:}
-        docker run --rm "${common[@]}" --entrypoint python3 "$candidate" \
+        docker run --rm --name "$stack_name" "${common[@]}" --entrypoint python3 "$candidate" \
             test/ci_system/minimax_amd_checkpoint.py inspect \
             --output "/results/stack-${short_id:0:12}.json"
     done < <(docker image ls --filter "reference=vllm/*" --format '{{.ID}}' | sort -u)
