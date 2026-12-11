@@ -79,7 +79,7 @@ from tokenspeed.runtime.sampling.backends.base import (
 from tokenspeed.runtime.sampling.sampling_batch_info import SamplingBatchInfo
 from tokenspeed.runtime.sampling.sampling_params import _SAMPLING_EPS, _TOP_K_DISABLED
 from tokenspeed.runtime.sampling.tree_verify import accepted_path_rows
-from tokenspeed.runtime.sampling.utils import gather_token_logprobs, nan_guard_logits
+from tokenspeed.runtime.sampling.utils import gather_token_logprobs
 from tokenspeed.runtime.utils.env import global_server_args_dict
 from tokenspeed.runtime.utils.nvtx import nvtx_range
 
@@ -872,9 +872,9 @@ class TritonSamplingBackend(SamplingBackend):
     ) -> tuple[torch.Tensor, torch.Tensor]:
         if self._selects_from_vocab_shard(logits_output):
             return self._sample_from_vocab_shard(logits_output, sampling_info)
-        logits = nan_guard_logits(
-            self._whole_logits(logits_output), self.config.enable_nan_detection
-        )
+        # The executor audits and sanitizes logits before sampling. Repeating
+        # a host-side NaN truth test here synchronizes during graph capture.
+        logits = self._whole_logits(logits_output)
 
         if sampling_info.vocab_mask is not None:
             sampling_info.apply_vocab_mask(
@@ -1514,9 +1514,9 @@ class TritonSamplingBackend(SamplingBackend):
             )
             selected = (ids, values)
         else:
-            logits = nan_guard_logits(
-                self._whole_logits(logits_output), self.config.enable_nan_detection
-            )
+            # NaN attribution belongs to the executor's graph-safe NanGuard,
+            # before any grammar mask introduces legitimate -inf logits.
+            logits = self._whole_logits(logits_output)
             if sampling_info.vocab_mask is not None:
                 sampling_info.apply_vocab_mask(
                     logits=logits,

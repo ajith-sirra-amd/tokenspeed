@@ -1335,20 +1335,21 @@ and greedy requests keep their existing behavior. This policy is local
 to `ascend_full`; request parameters and other backends are unchanged.
 The captured graph reads that same pool for single-step sampling and
 chain verification.
-Ascend sampling consumes the logits already audited and sanitized by the
+Ascend and Triton sampling consume the logits already audited and sanitized by the
 executor's `NanGuard`; it does not repeat a host-side NaN truth test inside
 the captured graph. Per-request numerical error flags keep their existing
 executor and output-processor path.
 
 Synthetic acceptance length shares executor scheduling, logit processing,
 persistent output buffers and downstream state updates with ordinary
-verification. Only the greedy sampler supports this benchmark mode. It runs
-its ordinary full-width verification kernel
+verification. The greedy sampler and Triton's sampled dense-chain verifier
+support this benchmark mode. They run ordinary full-width verification
 before overriding the result with a forced draft prefix and a target token
 at the selected cutoff. This retains verification cost in the benchmark;
 synchronization and downstream state updates consume only the final synthetic
-outputs. The override reuses the target argmax at the cutoff, without resampling
-or a second executor path. DP sampling and other sampling backends are rejected.
+outputs. Greedy verification reuses the target argmax at the cutoff; sampled
+Triton verification draws from the target distribution there. Neither introduces
+a second executor path. DP sampling remains unsupported for synthetic acceptance.
 The persistent length
 buffer is refreshed in `prepare_step` or `prepare_capture`, outside graph
 capture, using a private device generator. Preparation must remain

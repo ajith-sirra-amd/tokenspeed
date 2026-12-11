@@ -37,6 +37,7 @@ def _config(length):
     return SamplingBackendConfig(
         synthetic_acceptance_length=length,
         enable_speculative_sampling=True,
+        enable_nan_detection=True,
         sampling_stream="batch",
         logprob_order="torch",
         enable_packed_verify=False,
@@ -135,3 +136,74 @@ def test_triton_synthetic_chain_graph_replay(monkeypatch, length, route):
         RuntimeError, match="requires recorded dense draft probabilities"
     ):
         verify()
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires AMD or NVIDIA GPU")
+@pytest.mark.parametrize("verify", [False, True])
+def test_triton_nan_guard_graph_replay(verify):
+    from tokenspeed.runtime.execution.context import ForwardContext
+    from tokenspeed.runtime.execution.forward_batch_info import ForwardMode
+    from tokenspeed.runtime.execution.nan_guard import NanGuard
+    from tokenspeed.runtime.execution.output_layout import ForwardOutputLayout
+
+    width = 4 if verify else 1
+    config = dataclasses.replace(
+        _config(2.88), synthetic_acceptance_length=2.88 if verify else None
+    )
+    backend = TritonSamplingBackend(config)
+    params = [SamplingParams(temperature=1, seed=i) for i in (11, 12)]
+    for param in params:
+        param.normalize(None)
+    logits = torch.zeros(2 * width, 128, device="cuda")
+    output = LogitsProcessorOutput(next_token_logits=logits)
+    info = SamplingBatchInfo(
+        req_pool_indices=torch.tensor([1, 2], device="cuda"),
+        valid_cache_lengths=torch.zeros(67, dtype=torch.int32, device="cuda"),
+        draft_probs=torch.full((67, 4, 128), 1 / 128, device="cuda"),
+        vocab_size=128,
+        device="cuda",
+    )
+    candidates = torch.ones((2, width), dtype=torch.int32, device="cuda")
+    guard = NanGuard(max_bs=2, device="cuda")
+    ctx = ForwardContext(
+        attn_backend=None,
+        token_to_kv_pool=None,
+        input_num_tokens=2 * width,
+        forward_mode=ForwardMode.DECODE,
+        bs=2,
+        num_extends=0,
+        output_layout=ForwardOutputLayout(0, 0, 2, width),
+    )
+
+    def prepare():
+        guard.reset(2)
+        backend.prepare_step([0, 1], [1, 2], params, width)
+
+    def run():
+        guard.audit_logits(output, ctx)
+        if verify:
+            return backend.verify(output, info, candidates, tree=None)
+        return backend.sample(output, info)
+
+    prepare()
+    run()
+    stream = torch.cuda.Stream()
+    stream.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(stream):
+        prepare()
+        run()
+    torch.cuda.current_stream().wait_stream(stream)
+    graph = torch.cuda.CUDAGraph()
+    prepare()
+    with torch.cuda.graph(graph):
+        tokens, lengths = run()
+    for corrupt_request in (None, 0, 1, None):
+        prepare()
+        logits.zero_()
+        if corrupt_request is not None:
+            logits[corrupt_request * width, 7] = float("nan")
+        graph.replay()
+        assert guard.flags.tolist() == [int(corrupt_request == i) for i in range(2)]
+        assert torch.isfinite(logits).all().item()
+        assert ((tokens >= 0) & (tokens < 128)).all().item()
+        assert ((lengths >= 1) & (lengths <= width)).all().item()
