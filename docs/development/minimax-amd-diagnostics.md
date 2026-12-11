@@ -209,8 +209,10 @@ The first window submits a fresh wave with a 128K cached prefix, 1K new tokens,
 and one output token per request. It explicitly stops after that prefill-only
 wave drains. The second wave reuses those warmed prompts and streams 512 output
 tokens. Capture starts only after every request produces content, while none
-has finished. Its step-count limit records up to eight decode forwards at C16
-with chunk 2048 (at most twelve for other settings). No new requests arrive
+has finished. Its step-count limit stops after eight completed decode commits
+at C16 with chunk 2048 (at most twelve commits for other settings). Pipelining
+can launch work ahead of a commit; the retained annotations give the actual
+forward count. No new requests arrive
 within this window. CPU annotations must show pure EXTEND in the first window
 and pure DECODE at the full requested concurrency in the second; otherwise the
 diagnostic fails instead of reporting mislabeled timings.

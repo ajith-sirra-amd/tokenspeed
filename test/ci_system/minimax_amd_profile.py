@@ -401,11 +401,11 @@ def profile_server(
         "profiler": "proton+cpu",
         "profile_output_tokens": profile_output_tokens,
         "prefill_chunk_size": prefill_chunk_size,
-        "capture_steps_per_stage": capture_steps,
+        "decode_commit_steps": capture_steps,
         "scope": (
             "Separate prefill-only and fully admitted decode waves reading a "
             "128K shared prefix. Prefill requests produce one token; decode "
-            f"captures up to {capture_steps} forwards at C{concurrency}. "
+            f"stops after {capture_steps} committed forwards at C{concurrency}. "
             "Actual counts are retained; diagnostic, not benchmark throughput."
         ),
     }
@@ -495,8 +495,9 @@ def profile_server(
             for prompt, event in zip(inputs, started, strict=True)
         ]
         wait_for_decode_wave(futures, started, timeout=60)
-        # The runtime stops before executing its target-count forward.
-        raw = start("DECODE", capture_steps + 1)
+        # The runtime counts completed commits, not upcoming launches. Keep
+        # actual forward annotations: pipelining may launch work ahead of a commit.
+        raw = start("DECODE", capture_steps)
         decode_results = [future.result() for future in futures]
     collect_stage_traces(raw, trace_dir, stage="DECODE", tp=tp)
     (output / "profile-requests.json").write_text(
