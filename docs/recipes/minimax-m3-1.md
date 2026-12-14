@@ -142,3 +142,15 @@ writable cache supplied through `model_cache`. It reuses matching-size,
 content-addressed blobs from the existing read-only cache and downloads
 missing files. It checks available storage before downloading and verifies
 all target/draft weight indices afterwards; no GPU allocation is involved.
+
+
+## Experimental Quark MXFP4 checkpoint path
+
+The Quark MXFP4 path keeps routed expert weights and activations in MXFP4.
+MiniMax generalized SwiGLU uses alpha 1.702, beta 1 and clamp 7 in the
+native gfx950 gate/up stages. Standard-model activation rounding is unchanged.
+The checkpoint's 1x32 E8M0 MXFP8 projection overrides use the existing MXFP8
+linear method. Loading renames their scale tensors without converting values.
+The five QKV/index projection components must all use the same format.
+GPU kernel checks and model-level accuracy are separate qualifications; this
+experimental integration does not establish serving throughput or SA parity.

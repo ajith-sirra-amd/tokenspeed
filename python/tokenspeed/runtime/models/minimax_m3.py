@@ -68,6 +68,10 @@ from tokenspeed.runtime.layers.parameter import (
     BlockQuantScaleParameter,
 )
 from tokenspeed.runtime.layers.quantization.base_config import QuantizationConfig
+from tokenspeed.runtime.layers.quantization.mxfp4 import (
+    Mxfp4Config,
+    preprocess_mxfp4_checkpoint_weights,
+)
 from tokenspeed.runtime.layers.quantization.mxfp8_nvfp4 import (
     preprocess_mxfp8_nvfp4_weights,
 )
@@ -281,6 +285,21 @@ class MinimaxM3QKVParallelLinearWithIndexer(QKVParallelLinear):
             iq * tp_size,  # index_q
             ik * tp_size,  # index_k (replicated)
         ]
+
+        if isinstance(quant_config, Mxfp4Config):
+            parent = prefix.rsplit(".", 1)[0]
+            quant_config.validate_fused_module(
+                tuple(
+                    f"{parent}.{name}"
+                    for name in (
+                        "q_proj",
+                        "k_proj",
+                        "v_proj",
+                        "index_q_proj",
+                        "index_k_proj",
+                    )
+                )
+            )
 
         # Skip QKVParallelLinear.__init__ (3-group layout); build the 5-group
         # column-parallel weight directly.
@@ -719,6 +738,9 @@ class MiniMaxM3SparseForCausalLM(BaseCausalLM):
         **kwargs,
     ) -> set[str]:
         weights = preprocess_mxfp8_nvfp4_weights(weights, self.quant_config)
+        weights = preprocess_mxfp4_checkpoint_weights(
+            weights, self.quant_config, dequantize_mxfp4_module=lambda module: False
+        )
         stacked_params_mapping = [
             (".qkv_proj", ".q_proj", "q"),
             (".qkv_proj", ".k_proj", "k"),

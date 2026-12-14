@@ -604,3 +604,135 @@ def test_preprocess_renames_only_block_fp8_scales(monkeypatch) -> None:
 
     with pytest.raises(ValueError, match="2D float"):
         preprocess([(f"{block}.weight_scale", torch.rand(3))], False)
+
+
+def _mxfp8_override_spec() -> dict:
+    return {
+        "weight": {
+            "dtype": "fp8_e4m3",
+            "is_dynamic": False,
+            "qscheme": "per_block",
+            "block_size": [1, 32],
+            "scale_type": "float8_e8m0fnu",
+            "symmetric": True,
+        },
+        "input_tensors": {
+            "dtype": "fp8_e4m3",
+            "is_dynamic": True,
+            "qscheme": "per_group",
+            "group_size": 32,
+            "ch_axis": -1,
+            "symmetric": True,
+        },
+        "output_tensors": None,
+        "bias": None,
+    }
+
+
+def _mxfp8_override_config(monkeypatch, modules: list[str]) -> Mxfp4Config:
+    _mock_platform(monkeypatch, is_amd=True)
+    config = _amd_quark_mxfp4_config(_fp4_e8m0_per_group(is_dynamic=True))
+    config["layer_quant_config"] = {name: _mxfp8_override_spec() for name in modules}
+    return Mxfp4Config.from_config(config)
+
+
+@pytest.mark.parametrize("root", ["language_model.model", "model"])
+def test_mxfp8_overrides_preserve_codes_and_e8m0_scales(monkeypatch, root):
+    module = f"{root}.layers.0.self_attn.o_proj"
+    config = _mxfp8_override_config(monkeypatch, [module])
+    with torch.device("meta"):
+        layer = ReplicatedLinear(64, 32, bias=False, quant_config=config, prefix=module)
+    assert isinstance(layer.quant_method, Fp8LinearMethod)
+    assert layer.quant_method.quant_config.weight_block_size == [1, 32]
+    assert layer.weight.dtype == torch.float8_e4m3fn
+    assert layer.weight_scale_inv.dtype == torch.uint8
+    assert tuple(layer.weight_scale_inv.shape) == (32, 2)
+    codes = torch.arange(64).reshape(1, 64).repeat(32, 1).to(torch.float8_e4m3fn)
+    scales = torch.full((32, 2), 127, dtype=torch.uint8)
+    result = dict(
+        preprocess_mxfp4_checkpoint_weights(
+            [(f"{module}.weight_scale", scales), (f"{module}.weight", codes)],
+            config,
+            dequantize_mxfp4_module=lambda module: False,
+        )
+    )
+    assert result[f"{module}.weight"] is codes
+    assert result[f"{module}.weight_scale_inv"] is scales
+
+
+@pytest.mark.parametrize(
+    "invalid", ["scale_type", "block_size", "group_size", "dynamic"]
+)
+def test_mxfp8_override_rejects_incompatible_metadata(monkeypatch, invalid):
+    _mock_platform(monkeypatch, is_amd=True)
+    spec = _mxfp8_override_spec()
+    if invalid == "scale_type":
+        spec["weight"]["scale_type"] = "float32"
+    elif invalid == "block_size":
+        spec["weight"]["block_size"] = [16, 32]
+    elif invalid == "group_size":
+        spec["input_tensors"]["group_size"] = 128
+    else:
+        spec["input_tensors"]["is_dynamic"] = False
+    config = _amd_quark_mxfp4_config(_fp4_e8m0_per_group(is_dynamic=True))
+    config["layer_quant_config"] = {"model.layers.0.self_attn.o_proj": spec}
+    with pytest.raises(ValueError, match="Unsupported per-layer"):
+        Mxfp4Config.from_config(config)
+
+
+@pytest.mark.parametrize("tp", [4, 8])
+def test_mxfp8_override_builds_minimax_fused_qkv(monkeypatch, tp):
+    from tokenspeed.runtime.models.minimax_m3 import (
+        MinimaxM3QKVParallelLinearWithIndexer,
+    )
+
+    parent = "model.layers.0.self_attn"
+    modules = [
+        f"{parent}.{part}"
+        for part in ("q_proj", "k_proj", "v_proj", "index_q_proj", "index_k_proj")
+    ]
+    config = _mxfp8_override_config(monkeypatch, modules)
+
+    def build(config):
+        return MinimaxM3QKVParallelLinearWithIndexer(
+            64,
+            8,
+            8,
+            2,
+            2,
+            16,
+            bias=False,
+            quant_config=config,
+            prefix=f"{parent}.qkv_proj",
+            tp_rank=0,
+            tp_size=tp,
+            tp_group=tuple(range(tp)),
+        )
+
+    with torch.device("meta"):
+        layer = build(config)
+    assert isinstance(layer.quant_method, Fp8LinearMethod)
+    assert layer.quant_method.quant_config is config.mxfp8_config
+    assert layer.weight_scale_inv.shape == (sum(layer.output_sizes) // tp, 2)
+    missing_index = _mxfp8_override_config(monkeypatch, modules[:-2])
+    with pytest.raises(ValueError, match="mix quantization"):
+        build(missing_index)
+    partial_qkv = _mxfp8_override_config(monkeypatch, modules[1:])
+    with pytest.raises(ValueError, match="mix quantization"):
+        build(partial_qkv)
+
+
+@pytest.mark.parametrize(
+    "bad_scale", [torch.ones(32, 2), torch.ones(64, dtype=torch.uint8)]
+)
+def test_mxfp8_override_rejects_wrong_scale_storage(monkeypatch, bad_scale):
+    name = "model.layers.0.self_attn.o_proj"
+    config = _mxfp8_override_config(monkeypatch, [name])
+    with pytest.raises(ValueError, match="2D E8M0 byte"):
+        list(
+            preprocess_mxfp4_checkpoint_weights(
+                [(f"{name}.weight_scale", bad_scale)],
+                config,
+                dequantize_mxfp4_module=lambda module: False,
+            )
+        )

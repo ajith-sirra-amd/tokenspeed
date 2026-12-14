@@ -29,7 +29,7 @@ import torch
 from tokenspeed_kernel.platform import current_platform
 
 from tokenspeed.runtime.layers.quantization.base_config import QuantizationConfig
-from tokenspeed.runtime.layers.quantization.fp8 import Fp8Config
+from tokenspeed.runtime.layers.quantization.fp8 import Fp8Config, Mxfp8Config
 from tokenspeed.runtime.layers.quantization.utils import should_ignore_quant_layer
 from tokenspeed.runtime.layers.quantization.w8a8_fp8 import W8A8Fp8Config
 
@@ -171,6 +171,7 @@ _FP8_BLOCK_SIZE = (128, 128)
 _FUSED_MODULE_COMPONENTS: dict[str, tuple[str, ...]] = {
     "fused_qkv_a_proj_with_mqa": ("q_a_proj", "kv_a_proj_with_mqa"),
     "gate_up_proj": ("gate_proj", "up_proj"),
+    "qkv_proj": ("q_proj", "k_proj", "v_proj"),
     # GLM-5.3-Flash KDA input projection.
     "fused_qkvbfg_a_proj": (
         "q_proj",
@@ -212,6 +213,32 @@ def _is_fp8_block_w8a8_spec(spec: object) -> bool:
         and inputs.get("group_size") in {_FP8_BLOCK_SIZE[1], str(_FP8_BLOCK_SIZE[1])}
         and inputs.get("ch_axis") in {-1, "-1"}
         and inputs.get("symmetric") in {True, None}
+        and spec.get("output_tensors") is None
+        and spec.get("bias") is None
+    )
+
+
+def _is_mxfp8_block_w8a8_spec(spec: object) -> bool:
+    """Quark E4M3 weights with one E8M0 byte per row and 32 columns."""
+    if not isinstance(spec, Mapping):
+        return False
+    weight = spec.get("weight") or {}
+    inputs = spec.get("input_tensors") or {}
+    if not isinstance(weight, Mapping) or not isinstance(inputs, Mapping):
+        return False
+    return (
+        weight.get("dtype") == "fp8_e4m3"
+        and weight.get("is_dynamic") is False
+        and weight.get("qscheme") == "per_block"
+        and weight.get("block_size") == [1, 32]
+        and weight.get("scale_type") == "float8_e8m0fnu"
+        and weight.get("symmetric") is True
+        and inputs.get("dtype") == "fp8_e4m3"
+        and inputs.get("is_dynamic") is True
+        and inputs.get("qscheme") == "per_group"
+        and inputs.get("group_size") == 32
+        and inputs.get("ch_axis") == -1
+        and inputs.get("symmetric") is True
         and spec.get("output_tensors") is None
         and spec.get("bias") is None
     )
@@ -262,12 +289,12 @@ def _fused_ignored_layer_names(ignored: Iterable[str]) -> list[str]:
 
 def _fp8_override_layer_patterns(
     config: Mapping[str, Any],
-) -> tuple[list[str], list[str], list[str]]:
+) -> tuple[list[str], list[str], list[str], list[str]]:
     """Collect the modules of the checkpoint's per-layer FP8 overrides.
 
     ``layer_quant_config`` maps module globs (e.g. ``*self_attn*``) to a scheme
     that replaces the global MXFP4 one for matching modules. Three FP8 schemes
-    are supported: W8A8 with per-channel weight scales (linear layers), W8A8
+    and MXFP8 are supported: W8A8 with per-channel weight scales (linear layers), W8A8
     with 128x128 block weight scales (linear layers and routed experts, named
     exactly) and a static per-tensor FP8 weight (embedding tables, e.g.
     Qwen4-Exp's PLE n-gram table). Any other scheme would otherwise silently
@@ -275,9 +302,9 @@ def _fp8_override_layer_patterns(
     ignored-layer patterns.
 
     Returns:
-        ``(linear_patterns, table_patterns, block_names)``: globs of
+        ``(linear_patterns, table_patterns, block_names, mxfp8_names)``: globs of
         per-channel W8A8 linear modules and of per-tensor FP8 embedding
-        tables, and the checkpoint names of the block-FP8 modules.
+        tables, and the checkpoint names of block-FP8 and per-32 E8M0 MXFP8 modules.
     """
     layer_quant_config = config.get("layer_quant_config") or {}
     if not isinstance(layer_quant_config, Mapping):
@@ -285,11 +312,14 @@ def _fp8_override_layer_patterns(
     linear_patterns: list[str] = []
     table_patterns: list[str] = []
     block_names: list[str] = []
+    mxfp8_names: list[str] = []
     for glob, spec in layer_quant_config.items():
         if _is_fp8_per_channel_w8a8_spec(spec):
             linear_patterns.append(glob)
         elif _is_fp8_per_tensor_table_spec(spec):
             table_patterns.append(glob)
+        elif _is_mxfp8_block_w8a8_spec(spec):
+            mxfp8_names.append(_checked_fp8_block_layer_name(str(glob)))
         elif _is_fp8_block_w8a8_spec(spec):
             block_names.append(_checked_fp8_block_layer_name(str(glob)))
         else:
@@ -297,7 +327,8 @@ def _fp8_override_layer_patterns(
                 f"Unsupported per-layer quantization scheme for {glob!r}; only "
                 "static FP8 E4M3 weights with per-channel scales and dynamic "
                 "per-token FP8 activations, or with 128x128 block scales and "
-                "dynamic per-token-per-128-channel FP8 activations (linear "
+                "dynamic per-token-per-128-channel FP8 activations, or MXFP8 "
+                "with 1x32 E8M0 weight scales and dynamic per-32 activations (linear "
                 "layers), and static per-tensor FP8 E4M3 weights (embedding "
                 "tables) are supported"
             )
@@ -305,6 +336,7 @@ def _fp8_override_layer_patterns(
         _normalize_ignored_layer_patterns(linear_patterns),
         _normalize_ignored_layer_patterns(table_patterns),
         block_names,
+        mxfp8_names,
     )
 
 
@@ -374,6 +406,7 @@ class Mxfp4Config(QuantizationConfig):
         fp8_layer_patterns: list[str] | None = None,
         fp8_table_patterns: list[str] | None = None,
         fp8_block_layer_names: list[str] | None = None,
+        mxfp8_layer_names: list[str] | None = None,
     ):
         super().__init__(ignored_layers=ignored_layers)
         self.is_checkpoint_mxfp4_serialized = is_checkpoint_mxfp4_serialized
@@ -410,6 +443,21 @@ class Mxfp4Config(QuantizationConfig):
             if self.fp8_block_layer_names
             else None
         )
+        self.mxfp8_layer_names: frozenset[str] = frozenset(
+            alias
+            for name in mxfp8_layer_names or []
+            for alias in _iter_ignored_layer_pattern_aliases(name)
+        )
+        self.mxfp8_config: Mxfp8Config | None = (
+            Mxfp8Config(
+                is_checkpoint_fp8_serialized=True,
+                activation_scheme="dynamic",
+                weight_block_size=[1, 32],
+                scale_fmt="ue8m0",
+            )
+            if self.mxfp8_layer_names
+            else None
+        )
         # Model loaders read this to place block scales of fused modules and
         # to dequantize raw-consumed block-FP8 weights (GLM indexer ``wk``).
         self.weight_block_size: list[int] | None = (
@@ -431,8 +479,13 @@ class Mxfp4Config(QuantizationConfig):
             # Fused runtime modules made of excluded components.
             raw_ignored = list(raw_ignored) + _fused_ignored_layer_names(raw_ignored)
         ignored_layers = _normalize_ignored_layer_patterns(raw_ignored)
-        fp8_layer_patterns, fp8_table_patterns, fp8_block_layer_names = (
-            _fp8_override_layer_patterns(config) if is_amd_quark else ([], [], [])
+        (
+            fp8_layer_patterns,
+            fp8_table_patterns,
+            fp8_block_layer_names,
+            mxfp8_layer_names,
+        ) = (
+            _fp8_override_layer_patterns(config) if is_amd_quark else ([], [], [], [])
         )
 
         return cls(
@@ -444,30 +497,29 @@ class Mxfp4Config(QuantizationConfig):
             fp8_layer_patterns=fp8_layer_patterns,
             fp8_table_patterns=fp8_table_patterns,
             fp8_block_layer_names=fp8_block_layer_names,
+            mxfp8_layer_names=mxfp8_layer_names,
         )
 
-    def _is_fp8_block_module(self, module_name: str) -> bool:
-        """Whether ``module_name`` is stored as block FP8.
+    def _is_fused_module(
+        self, module_name: str, names: frozenset[str], scheme: str
+    ) -> bool:
+        """Whether a module and all of its fused components use ``scheme``.
 
-        A fused runtime module is block FP8 when all its checkpoint
-        components are; a partial match is rejected.
+        A partial match is rejected before parameter storage is created.
         """
-        if not self.fp8_block_layer_names:
+        if not names:
             return False
-        if module_name in self.fp8_block_layer_names:
+        if module_name in names:
             return True
         parent, _, leaf = module_name.rpartition(".")
         components = _FUSED_MODULE_COMPONENTS.get(leaf)
         if components is None or not parent:
             return False
-        matches = [
-            f"{parent}.{component}" in self.fp8_block_layer_names
-            for component in components
-        ]
+        matches = [f"{parent}.{component}" in names for component in components]
         if any(matches) and not all(matches):
             raise ValueError(
                 f"{module_name}: its checkpoint modules {list(components)} mix "
-                "block FP8 with another scheme; the fused module needs one"
+                f"{scheme} with another scheme; the fused module needs one"
             )
         return all(matches)
 
@@ -515,7 +567,8 @@ class Mxfp4Config(QuantizationConfig):
 
         Returns ``"w8a8"`` for FP8-resident modules with per-channel scales,
         ``"block"`` for FP8-resident modules with block scales, which run
-        ``Fp8LinearMethod`` with ``fp8_block_config``, ``"dequant"`` for
+        ``Fp8LinearMethod`` with ``fp8_block_config``, ``"mxfp8"`` for
+        per-32 E8M0 MXFP8 modules using ``mxfp8_config``, ``"dequant"`` for
         weights model code consumes raw (dequantized to BF16 at load), or
         ``None`` when no FP8 override applies (the module keeps the global
         scheme).
@@ -525,8 +578,16 @@ class Mxfp4Config(QuantizationConfig):
                 override, which only embedding tables support
                 (:meth:`stores_fp8_embedding`).
         """
-        is_fp8_block = self._is_fp8_block_module(module_name)
-        if not (is_fp8_block or self.fp8_layer_patterns or self.fp8_table_patterns):
+        is_fp8_block = self._is_fused_module(
+            module_name, self.fp8_block_layer_names, "block FP8"
+        )
+        is_mxfp8 = self._is_fused_module(module_name, self.mxfp8_layer_names, "MXFP8")
+        if not (
+            is_fp8_block
+            or is_mxfp8
+            or self.fp8_layer_patterns
+            or self.fp8_table_patterns
+        ):
             # No override can apply; skip the scan of the ignored layers,
             # which checkpoint loading would repeat for every tensor.
             return None
@@ -539,6 +600,8 @@ class Mxfp4Config(QuantizationConfig):
                 f"{module_name} falls under a per-tensor FP8 layer_quant_config "
                 "override, which TokenSpeed supports for embedding tables only"
             )
+        if is_mxfp8:
+            return "mxfp8"
         if is_fp8_block:
             return "block"
         if not self.fp8_layer_patterns or not should_ignore_quant_layer(
@@ -547,6 +610,21 @@ class Mxfp4Config(QuantizationConfig):
             return None
         leaf = module_name.rsplit(".", 1)[-1]
         return "dequant" if leaf in _FP8_OVERRIDE_DEQUANT_LEAVES else "w8a8"
+
+    def validate_fused_module(self, modules: tuple[str, ...]) -> None:
+        """Reject a fused projection whose checkpoint components differ."""
+        schemes = {
+            (
+                "bf16"
+                if should_ignore_quant_layer(name, self.ignored_layers)
+                else (self.fp8_override_route(name) or "mxfp4")
+            )
+            for name in modules
+        }
+        if len(schemes) != 1:
+            raise ValueError(
+                f"Fused modules {modules} mix quantization schemes: {schemes}"
+            )
 
     def stores_fp8_embedding(self, prefix: str) -> bool:
         """Whether a per-tensor FP8 override covers the embedding table at
@@ -682,6 +760,8 @@ def preprocess_mxfp4_checkpoint_weights(
       (``weight_scale`` ``[ceil(N/128), ceil(K/128)]``) take the runtime's
       name for that tensor, ``weight_scale_inv`` (same layout and meaning:
       ``W = codes * scale``).
+    * MXFP8 modules pass E4M3 codes and E8M0 byte scales unchanged; their
+      ``weight_scale`` is renamed to ``weight_scale_inv``.
     * Per-tensor FP8 embedding tables (``stores_fp8_embedding``) pass through.
     * FP8 ``"dequant"`` modules (raw-consumed weights) and the MXFP4 modules
       selected by ``dequantize_mxfp4_module`` pair each weight with its
@@ -708,6 +788,18 @@ def preprocess_mxfp4_checkpoint_weights(
         route = quant_config.fp8_override_route(module)
         if route == "w8a8":
             yield name, weight.reshape(-1, 1) if is_scale else weight
+            continue
+        if route == "mxfp8":
+            if is_scale:
+                if weight.dtype != torch.uint8 or weight.dim() != 2:
+                    raise ValueError(
+                        f"{name}: MXFP8 scales must be a 2D E8M0 byte tensor"
+                    )
+                yield f"{name}_inv", weight
+            else:
+                if weight.dtype != torch.float8_e4m3fn or weight.dim() != 2:
+                    raise ValueError(f"{name}: MXFP8 weights must be a 2D E4M3 tensor")
+                yield name, weight
             continue
         if route == "block":
             if not is_scale:

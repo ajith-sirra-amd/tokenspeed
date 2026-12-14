@@ -203,6 +203,8 @@ class LinearBase(torch.nn.Module):
             fp8_route = quant_config.fp8_override_route(prefix)
             if fp8_route == "w8a8":
                 self.quant_method = W8A8Fp8LinearMethod(quant_config.fp8_config)
+            elif fp8_route == "mxfp8":
+                self.quant_method = Fp8LinearMethod(quant_config.mxfp8_config)
             elif fp8_route == "block":
                 # Block-FP8 module of an MXFP4 checkpoint: the block-FP8
                 # linear path, unchanged.

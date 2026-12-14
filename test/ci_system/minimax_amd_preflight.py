@@ -132,6 +132,15 @@ def model_inventory(cache: Path) -> list[dict]:
                 snapshots.update(p for p in snapshot_root.iterdir() if p.is_dir())
         elif (entry / "config.json").is_file():
             snapshots.add(entry)
+    # Runner model mounts may use owner/model directories rather than HF cache names.
+    for relative in (
+        "MiniMaxAI/MiniMax-M3.1-Flash",
+        "amd/MiniMax-M3.1-Flash-Quark-MXFP4",
+        "MiniMax-M3.1-Flash-Quark-MXFP4",
+    ):
+        candidate = cache / relative
+        if (candidate / "config.json").is_file():
+            snapshots.add(candidate)
     return [checkpoint_inventory(p) for p in sorted(snapshots)]
 
 
