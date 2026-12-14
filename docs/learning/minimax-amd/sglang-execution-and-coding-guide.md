@@ -9,6 +9,11 @@ Companions: [vLLM execution and coding](vllm-execution-and-coding-guide.md),
 [TokenSpeed execution](tokenspeed-execution-and-coding-guide.md), and
 [MiniMax fundamentals](minimax-amd-execution-guide.md).
 
+GIFs illustrate changing state; the architecture map remains a static reference.
+Playback is deliberately slow and uses toy values, not measured GPU timings.
+Shared animations teach the concept; the linked source explains this framework's
+specific ownership and execution rules.
+
 ## Reading map and source version
 
 Read sections 1–4 for the request loop, 5–10 for cache/model/kernel execution,
@@ -122,20 +127,10 @@ results at the required dependency boundary. It does **not** let the model
 consume a genuinely unknown next token without the mechanism needed to resolve
 that dependency.
 
-```mermaid
-%%{init: {"sequence": {"width": 180, "height": 76, "actorMargin": 70, "messageMargin": 48, "boxMargin": 16, "wrap": true, "wrapPadding": 20, "actorFontSize": 18, "messageFontSize": 17}}}%%
-sequenceDiagram
-    participant S as Scheduler CPU
-    participant G as GPU execution
-    S->>G: Submit batch A
-    S->>S: Receive and prepare<br/>eligible next work
-    G-->>S: Result A becomes ready
-    S->>S: Apply required dependency<br/>and state updates
-    S->>G: Submit next eligible batch
-```
+![Eligible CPU preparation overlaps GPU work; results must be ready before dependent work or state commit.](assets/cpu-gpu-overlap.gif)
 
-This deliberately simplified diagram teaches the dependency, not every overlap
-mechanism in the implementation. Read the in-flight queue and early-result
+This toy timeline shows eligible preparation, not the full overlap mechanism
+or measured framework timings. Read the in-flight queue and early-result
 processing conditions for the exact path.
 
 ### Prefill, decode, and chunking
@@ -184,6 +179,10 @@ Read [RadixCache][radix] for the concrete data structure and
 codebase contains multiple cache implementations and feature-specific layouts.
 Verify the selected cache at startup instead of assuming an older RadixCache
 tutorial describes every active configuration.
+
+![Seven identical resident positions are reused; three new suffix positions need computation, and decode still reads history.](assets/prefix-reuse.gif)
+
+The token strip illustrates reuse; the radix tree above explains how prefixes branch.
 
 ### Five conditions for a real reuse win
 
@@ -309,6 +308,8 @@ Profiling must capture actual GPU events. Time around a Python call can measure
 only queued submission. Conversely, synchronizing every iteration to simplify
 timing destroys overlap and changes the production performance path.
 
+![Separate launches become one graph replay; every replay still performs GPU work with refreshed inputs.](assets/graph-replay.gif)
+
 ## 10. Sampling and speculation
 
 Read the [sampler][sampler] and the selected [speculation implementation][spec].
@@ -334,6 +335,10 @@ The codebase contains several speculative algorithms, including DSpark-related
 modules. That does not establish which combinations are validated for MiniMax
 on a particular AMD image. Confirm support and accuracy before a performance
 claim.
+
+![A greedy toy example accepts a draft prefix and a target correction; rejected positions are not committed.](assets/speculative-decoding.gif)
+
+This is a greedy teaching example, not a description of every supported speculative algorithm.
 
 ## 11. Distributed and feature paths
 

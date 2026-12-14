@@ -10,11 +10,12 @@ Companions: [model fundamentals](minimax-amd-execution-guide.md),
 [SGLang execution](sglang-execution-and-coding-guide.md), and the
 [MiniMax implementation comparison](minimax-vllm-vs-tokenspeed.md).
 
-Read each concept in three steps: **picture → explanation → source link**.
-The diagrams use short labels and automatically sized boxes. Open a diagram
-at full size if your Markdown viewer scales it down. Arrows show dependencies
-or data movement unless a figure explicitly says it is a timeline. All small
-numbers below are teaching examples, not measured MiniMax performance.
+For changing state, follow **animation → explanation → source link**.
+GIFs show how tokens, cached state, and execution change over time. The one
+static architecture map is a reference for finding components in source.
+Animations use toy values and slow playback, not measured MiniMax timings.
+Open a GIF for a larger view. Each caption and worked example also explains
+its lesson without requiring you to follow the motion.
 
 ## Reading map and source version
 
@@ -32,16 +33,6 @@ MiniMax container contains exactly this code**. The
 [reproduction record](minimax-amd-bringup.md) identifies the separate SA image.
 Flags, defaults, and source locations change; inspect your installed revision.
 In this revision, the GPU runner is `v1/worker/gpu/model_runner.py`.
-
-**Your learning route**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart LR
- A["Request<br/>path"] --> B["Memory<br/>and math"]
- B --> C["Performance<br/>evidence"]
- C --> D["One tested<br/>change"]
-```
 
 Treat this like learning a kitchen: follow an order first, then study each workstation.
 
@@ -102,50 +93,12 @@ dimension. These are different quantities.
 These are mathematical shapes. Packed tensors, fused QKV, transposed weights,
 quantization scales, and TP sharding change the physical layout.
 
-**Projection: the same rows, new features**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart LR
- X["Token rows X<br/>T = 6, H = 4"] --> M["Multiply by W<br/>4 by 3"]
- M --> Y["Result Y<br/>6 rows, 3 features"]
-```
-
 `[6,4] × [4,3] → [6,3]`. The inner size must match. The six token rows survive; each row
 gets three new features.
-
-**Attention: a question searches earlier notes**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- Q["Q: current questions"] --> S["Q times K transpose<br/>Relevance scores"]
- K["K: lookup keys"] --> S
- S --> M["Scale and mask<br/>Hide invalid or future positions"]
- M --> P["Softmax<br/>Weights sum to one"]
- P --> R["Weighted sum of V"]
- V["V: stored information"] --> R
- R --> O["Context for each query"]
-```
 
 For one query, attention weights `[0.75, 0.25]` and scalar values `[4, 8]` give `0.75×4
 + 0.25×8 = 5`. Real values are vectors. With grouped-query attention, several query
 heads share a KV head.
-
-**FFN and residual: calculate a revision, then add it**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- X["Token vector x"] --> G["Gate projection<br/>then activation"]
- X --> U["Up projection"]
- G --> P["Multiply element by element"]
- U --> P
- P --> D["Down projection"]
- D --> A["Add update to x"]
- X --> A
- A --> Y["Revised token vector"]
-```
 
 The gate controls each intermediate feature; it does not choose experts. A residual is
 ordinary addition: `[2,3] + [0.1,-0.2] = [2.1,2.8]`. This sketches one FFN sublayer;
@@ -164,16 +117,7 @@ full-prompt forward.
 
 **Prefill and decode: read the prompt, then extend it**
 
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- P["Prompt: 100 tokens"] --> F["Prefill 100 positions<br/>Save their K and V"]
- F --> L["Last prompt logits"]
- L --> A["Emit output token A"]
- A --> D["Decode input A<br/>Read history; append KV"]
- D --> B["Emit output token B"]
- B --> E["Decode input B<br/>Continue the same way"]
-```
+![Prompt tokens are processed together; each decode step appends one KV entry and emits the next token.](assets/prefill-decode.gif)
 
 `B` counts requests; `T` counts rows processed this round. Three ordinary decoding
 requests often give `T=3`; one 100-token prompt gives `T=100`. Speculative verification
@@ -191,20 +135,6 @@ Read the [CLI][cli], [server setup][api], [worker][worker], and [runner][runner]
 6. Determine cache requirements and memory capacity; allocate KV storage.
 7. Prepare/compile eligible execution paths and capture graph shapes.
 8. Complete readiness checks and accept work.
-
-**Startup: prepare the kitchen before taking orders**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- A["Parse config and choose platform"] --> B["Create engine and workers"]
- B --> C["Initialize devices and collectives"]
- C --> D["Read and transform weights"]
- D --> E["Plan and allocate cache"]
- E --> F["Compile and capture eligible shapes"]
- F --> G["Model readiness"]
- G --> H["Serve requests"]
-```
 
 A progress log tells you which preparation stage is active. Downloading or repacking
 weights is different work from compiling a kernel.
@@ -224,17 +154,8 @@ parallelism, scheduler, cache, compilation, speculation, and observability.
 Follow a flag into its config object, then into its consumer. Parsing a flag is
 not proof that the intended kernel uses it.
 
-**A flag needs a complete route to the GPU**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart LR
- A["CLI flag"] --> B["Config field"]
- B --> C["Consumer<br/>and dispatch"]
- C --> D["Observed kernel"]
-```
-
-Follow all four boxes. A correctly parsed flag can still be irrelevant to the selected model path.
+Trace **CLI flag → config field → consumer/dispatch → observed kernel**. A correctly
+parsed flag can still be irrelevant to the selected model path.
 
 ## 4. One request, from HTTP to engine input
 
@@ -249,24 +170,6 @@ selection. It prepares text or multimodal inputs and calls the engine client.
 the [input processor][input] prepares engine-compatible inputs. The
 [engine client][client] crosses the engine-process boundary when configured.
 
-```mermaid
-%%{init: {"sequence": {"width": 150, "height": 76, "actorMargin": 38, "messageMargin": 48, "boxMargin": 16, "wrap": true, "wrapPadding": 20, "actorFontSize": 18, "messageFontSize": 17}}}%%
-sequenceDiagram
-    participant U as Client
-    participant A as API and<br/>AsyncLLM
-    participant E as EngineCore
-    participant W as GPU workers
-    U->>A: Messages and<br/>sampling settings
-    A->>E: Prepared request
-    loop Until finished or aborted
-        E->>W: Scheduled token work
-        W-->>E: Model and<br/>sampling results
-        E-->>A: Committed output tokens
-        A-->>U: Streamed text chunks
-    end
-    E->>E: Release request-owned<br/>resources
-```
-
 **Trace these fields:** request ID, prompt token IDs, computed-token count,
 output IDs, sampling parameters, assigned KV blocks, and finish reason.
 Keep token IDs distinct from decoded text. One token may produce no independently
@@ -274,19 +177,6 @@ printable text yet, and one network chunk may contain several tokens.
 
 Cancellation needs a complete route back into the engine. Closing the HTTP
 connection must not leave an indefinitely generating request holding KV pages.
-
-**Cancellation: close the order and return its rooms**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- A["Client cancels"] --> B["Frontend sends abort"]
- B --> C["Engine marks request aborted"]
- C --> D["Stop scheduling new work"]
- D --> E["Handle outstanding work safely"]
- E --> F["Release request references"]
- F --> G["Return eligible blocks to pool"]
-```
 
 A late worker result must not revive the request. A shared cache block remains protected
 while another request still owns a reference.
@@ -308,17 +198,9 @@ deliver(outputs)
 This is explanatory pseudocode. The source also has asynchronous/batch-queue
 paths, grammar handling, distributed coordination, and other responsibilities.
 
-**One serving round has a feedback loop**
+**A live batch changes between rounds**
 
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- A["Schedule token work"] --> B["Execute on workers"]
- B --> C["Sample or verify"]
- C --> D["Handle aborts and commit progress"]
- D --> E["Deliver output"]
- D --> A
-```
+![Successive scheduling rounds pack two decode rows with four prompt rows; a finished request leaves and another enters.](assets/continuous-batching.gif)
 
 The plan reserves work; returned results establish what really advanced. Do not treat
 proposed speculative tokens as committed output.
@@ -341,26 +223,12 @@ For example, C64 with sequence capacity 48 can leave requests waiting. Raising
 capacity alone may do little when KV space, token budget, or long-prefill
 admission remains the real limit.
 
-**Concurrency passes through several gates**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- A["Client offers 64 requests"] --> B{"Sequence slots?"}
- B -->|Available| C{"Token work budget?"}
- C -->|Available| D{"KV capacity and other constraints?"}
- D -->|Satisfied| E["Run selected work"]
- B -->|Full| W["Wait or retry admission"]
- C -->|Exhausted| W
- D -->|Not satisfied| W
-```
-
 With a 48-sequence limit, 64 offered requests cannot all occupy those slots at once.
 More slots do not create additional KV memory or token budget.
 
 ### A tiny batch example
 
-Assume two requests each need one decode row, and a third needs 100 uncached
+As in the animation, two requests each need one decode row, and a third needs 12 uncached
 prompt rows. With a six-row work budget, a possible iteration is:
 
 ```text
@@ -371,20 +239,8 @@ total:     6 rows
 ```
 
 The actual policy decides the ordering. Packed execution may concatenate these
-rows rather than constructing a dense `[3, 100, H]` tensor full of padding.
+rows rather than constructing a dense `[3, 12, H]` tensor full of padding.
 Request offsets, positions, and block tables let attention distinguish them.
-
-**Pack useful rows instead of padding whole requests**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- A["A: one decode row"] --> P["Packed rows<br/>A0 | B0 | C0 C1 C2 C3"]
- B["B: one decode row"] --> P
- C["C: four prompt rows"] --> P
- P --> O["Request offsets: 0, 1, 2, 6"]
- O --> N["C still has 96 prompt rows<br/>to schedule in later rounds"]
-```
 
 `1 + 1 + 4 = 6` rows exhaust this example budget. The offsets separate requests even
 though their rows share one packed tensor.
@@ -393,18 +249,7 @@ though their rows share one packed tensor.
 reduce interference with decode; larger chunks may improve GEMM efficiency.
 The best size depends on the workload. “Smaller always wins” is false.
 
-**Chunk size changes the tradeoff**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart LR
- P["Same long prompt"] --> S["Smaller chunks<br/>More scheduling turns"]
- P --> L["Larger chunks<br/>More work per turn"]
- S --> A["Potentially less decode interference"]
- L --> B["Potentially better GEMM efficiency"]
-```
-
-The arrows describe possible benefits, not guarantees. Compare time to first token and
+These are possible benefits, not guarantees. Compare time to first token and
 decode latency as well as total throughput.
 
 ### Invariants worth protecting in a scheduler patch
@@ -415,19 +260,6 @@ decode latency as well as total throughput.
 - Computed, proposed, accepted, and emitted tokens remain distinct.
 - An aborted request cannot reappear through a late worker result.
 - Distributed participants agree on work that needs collectives.
-
-**Token state is a ledger**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- S["Scheduled or reserved"] --> C["Computed"]
- C --> V["Verified when speculative"]
- V --> K["Committed"]
- K --> E["Emitted to client"]
- S -.-> A["Abort or rejection<br/>Release unused reservations"]
- V -.-> A
-```
 
 These counts can differ. The scheduler must keep both its budget ledger and its
 block-ownership ledger consistent.
@@ -450,12 +282,7 @@ can combine both.
 
 **Paged KV: room numbers, not one giant apartment**
 
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart LR
- L["Logical blocks<br/>0 | 1 | 2"] --> T["Block table<br/>7 | 2 | 11"]
- T --> P["Physical storage<br/>7: tokens 0–15<br/>2: tokens 16–31<br/>11: tokens 32–34"]
-```
+![Logical blocks 0, 1, and 2 locate physical blocks 7, 2, and 11 without moving the stored KV.](assets/paged-kv.gif)
 
 `ceil(35/16)=3` blocks. The last block has 13 unused token slots in this simple example.
 Paging locates data; an attention kernel decides how to read and calculate with it.
@@ -472,19 +299,7 @@ The `2` is for K and V. With 32 layers, 8 KV heads, dimension 128, and BF16:
 `2 × 32 × 8 × 128 × 2 = 131,072 bytes = 128 KiB/token`.
 An 8192-token sequence needs about **1 GiB** of KV in this example.
 
-**Build the memory bill one factor at a time**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- A["K and V<br/>2 tensors"] --> B["32 layers × 8 KV heads"]
- B --> C["128 values per head<br/>2 bytes per BF16 value"]
- C --> D["128 KiB per token"]
- D --> E["8192 cached tokens"]
- E --> F["1 GiB of KV payload"]
-```
-
-Each arrow adds another multiplier. This example excludes weights, workspaces, metadata,
+Each factor adds another multiplier. This example excludes weights, workspaces, metadata,
 scales, and allocator overhead.
 
 This formula is a teaching model, not MiniMax's complete memory budget.
@@ -507,19 +322,11 @@ eviction, compatible identities, and the cache layer being measured.
 
 **Prefix reuse: share the common preparation**
 
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- P["Compatible shared prefix<br/>7000 logical tokens"] --> A["Request A<br/>1192-token suffix"]
- P --> B["Request B<br/>Different 1192-token suffix"]
- P --> C["Resident reusable blocks"]
- C --> R["Reuse cached KV"]
- A --> N["Compute uncached positions"]
- B --> N
-```
+![A second request reuses seven resident prefix positions, computes three new ones, and still reads history during decode.](assets/prefix-reuse.gif)
 
-`7000/8192 ≈ 85.4%` is potential overlap. Real reuse can be lower because the prefix
-must match cache identity, supported block boundaries, and residency.
+The GIF uses a smaller example: `7/10 = 70%` potential overlap. The larger
+example above gives `7000/8192 ≈ 85.4%`. Actual reuse still depends on cache
+identity, supported block boundaries, and residency.
 
 Three measurements must remain distinct:
 
@@ -531,17 +338,6 @@ Three measurements must remain distinct:
 
 A cache hit avoids recomputing old KV. **Decode still reads relevant old KV** to
 answer a new query. Cached input therefore is not equivalent to zero-cost input.
-
-**A cache hit saves a write-producing calculation, not every read**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- H["Prefix hit"] --> S["Skip rebuilding old K and V"]
- Q["New decode query"] --> R["Read relevant cached K and V"]
- S --> R
- R --> O["Calculate attention output"]
-```
 
 Like keeping notes from yesterday: you avoid rewriting them, but still need to consult
 them. Logical input TPS can include reused tokens; it is not a count of newly computed
@@ -555,20 +351,6 @@ cache introduces copy bandwidth, ownership, and completion-fence costs.
 See [KV transfer interfaces][kvtransfer] for connector-based transfers.
 Automatic prefix caching, CPU offload, and disaggregated KV transfer are
 different mechanisms; do not infer one from another's flag.
-
-**When GPU cache space runs short**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- R["Need more KV space"] --> F{"Enough free blocks?"}
- F -->|Yes| A["Allocate and proceed"]
- F -->|No| P["Apply configured policy"]
- P --> W["Wait or preempt"]
- P --> E["Evict reusable state<br/>Recompute if needed later"]
- P --> O["Transfer state<br/>Only with a supported path"]
- O --> C["Wait for transfer completion<br/>before using restored state"]
-```
 
 GPU hits, host-cache restores, and recomputation have different costs. Offload and
 prefill/decode transfer also require explicit ownership; an API flag alone does not
@@ -596,20 +378,6 @@ Typical data includes:
 A runner bug can give a perfectly implemented attention kernel the wrong
 position or page. When output is wrong, first distinguish **wrong inputs to the
 kernel** from **wrong arithmetic inside the kernel**.
-
-**The runner turns a work order into addressed data**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- S["Schedule and request state"] --> R["GPU model runner"]
- R --> I["IDs, positions<br/>and request offsets"]
- R --> M["Lengths, block tables<br/>and write slots"]
- I --> F["Model forward"]
- M --> F
- F --> O["Selected hidden rows"]
- O --> P["Sampling metadata<br/>and output handling"]
-```
 
 A block table is the address book for old KV; a slot mapping is the destination list for
 new KV. Correct arithmetic cannot repair the wrong address book.
@@ -641,23 +409,9 @@ into MiniMax without checking its configuration and implementation.
 
 **One decoder layer: two updates and two skip paths**
 
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- X["Hidden state x"] --> N["Normalize"]
- N --> Q["QKV projections<br/>and positional transform"]
- Q --> A["Write KV; attend to history"]
- A --> P["Output projection"]
- P --> R["Add attention update"]
- X --> R
- R --> N2["Normalize"]
- N2 --> F["Dense FFN or MoE"]
- F --> R2["Add FFN update"]
- R --> R2
- R2 --> Y["Next layer<br/>or final norm and logits"]
-```
+![A toy coordinate changes from 10 to 12 after the attention residual, then to 11 after the FFN residual.](assets/decoder-update.gif)
 
-This is a conventional pre-norm teaching sketch. Follow your model for exact
+The GIF isolates the two residual additions. Follow your model for exact
 normalization, residual scaling, fusion, and cache behavior.
 
 ### Linear layers and tensor parallelism
@@ -667,28 +421,10 @@ splits the reduction/input dimension and combines contributions. This is why
 a seemingly local projection can require an all-reduce or reduce-scatter.
 Weight-loading code must shard the checkpoint consistently with the forward.
 
-**Column split concatenates features; row split sums contributions**
-
-**Column-parallel example**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- X["Same x"] --> W0["Output columns 0–3"]
- X --> W1["Output columns 4–7"]
- W0 --> Y0["Local y0"]
- W1 --> Y1["Local y1"]
-```
-
-**Row-parallel example**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- A["Input slice x0 × weight rows 0"] --> S["Sum partial outputs"]
- B["Input slice x1 × weight rows 1"] --> S
- S --> Y["Combined output y"]
-```
+| Projection | Two-rank teaching example | How results combine |
+| --- | --- | --- |
+| Column parallel | Rank 0 computes output features 0–3; rank 1 computes 4–7. | Concatenate when a full result is needed, or keep the outputs sharded. |
+| Row parallel | Each rank multiplies its input slice by the matching weight slice. | Sum the partial contributions with the required collective. |
 
 Column-parallel outputs can stay sharded for the next operation; gathering is not always
 needed. A row-parallel reduction may produce a full or sharded result according to the
@@ -707,20 +443,12 @@ count looks small.
 
 **MoE: route one token to selected specialists**
 
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- X["Token representation"] --> R["Router scores experts"]
- R --> K["Select top-k experts"]
- K --> A["Expert 2 FFN"]
- K --> B["Expert 7 FFN"]
- A --> C["Weighted combination"]
- B --> C
- C --> Y["Token update"]
-```
+![MiniMax example: four of 128 routed experts plus one shared expert compute and combine the token update.](assets/expert-routing.gif)
 
-For an illustrative top-2 route, `update = w2×expert2(x) + w7×expert7(x)`. IDs and
-weights are examples. Many tokens choosing one expert can leave other experts underused.
+The animation uses MiniMax's four routed experts plus one shared expert. A
+smaller top-2 toy equation is `update = w2×expert2(x) + w7×expert7(x)` before
+any shared-expert contribution. Many tokens choosing one expert can leave
+other experts underused.
 
 ### MiniMax-specific reading
 
@@ -735,16 +463,7 @@ mean the indexer, KV storage, or all long-context work is free.
 
 **Sparse attention has a selection stage and a reading stage**
 
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- Q["Current query"] --> I["Indexer evaluates candidates"]
- H["Cached index information"] --> I
- I --> B["Selected block IDs"]
- B --> A["Attention over selected KV"]
- K["Main KV cache"] --> A
- A --> O["Attention output"]
-```
+![An indexer scores context blocks, selects two in this toy example, then main attention reads the selected KV.](assets/sparse-attention.gif)
 
 The index cache helps decide where to look. The main KV cache supplies the information
 used by attention. They have separate formats, storage costs, and kernel paths.
@@ -755,18 +474,6 @@ The route is usually **model operation → layer/quantization implementation →
 backend/provider → GPU kernel or library**. The attention [selector][selector]
 and [ROCm platform][rocm] are useful entry points. Model-specific code may have
 additional routes.
-
-**Follow the dispatch ladder**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- M["Model operation"] --> L["Layer and quantization method"]
- L --> C["Capability checks<br/>Shape, dtype, hardware, flags"]
- C --> B["Backend or provider"]
- B --> K["Concrete GPU kernel"]
- K --> T["Confirm in the GPU trace"]
-```
 
 Package installation is only availability. Dispatch and the trace establish what ran.
 
@@ -784,37 +491,14 @@ different layout or dtype. Record **checkpoint format, runtime weight format,
 activation format, accumulation format, KV format, and index-cache format**
 separately.
 
-**Precision is a set of contracts**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- C["Checkpoint codes and scales"] --> L["Weight loader<br/>Shard and transform"]
- L --> W["Runtime weight format"]
- X["Activation format"] --> K["Kernel and accumulation format"]
- W --> K
- K --> Y["Output format"]
- Y -.-> V["Main KV format<br/>and index-cache format"]
-```
-
-The dotted arrow means cache-writing operations have additional format contracts. A
-label such as FP4 cannot describe all these boxes. For example, FP4 weights can be
+Cache writes have their own format contract. A label such as FP4 cannot describe
+every tensor in the execution path. For example, FP4 weights can be
 consumed with a different activation or accumulation precision.
 
 On AMD, PyTorch still exposes many APIs through `torch.cuda`. ROCm executes
 them through the AMD stack. CUDA-named graph code can therefore be used with
 HIP graphs, subject to the implementation's support. A CUDA-only extension,
 however, does not become portable just because that Python namespace exists.
-
-**The Python namespace is not the hardware backend**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- P["PyTorch torch.cuda API"] --> R["ROCm build and HIP runtime"]
- R --> A["Supported AMD kernels<br/>and libraries"]
- A --> G["AMD GPU"]
-```
 
 A kernel or extension still needs an AMD implementation. A CUDA spelling in Python does
 not itself imply NVIDIA execution.
@@ -849,48 +533,23 @@ GPU completion. Use GPU events or a device trace for kernels. Synchronize only
 at deliberate measurement boundaries; synchronization inside every serving
 iteration changes the system being measured.
 
-**Fusion, compilation, and replay remove different work**
+**Graph replay reuses the launch structure**
 
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- S["Python and operator program"] --> C["Compilation<br/>Lower eligible work"]
- C --> F["Fusion where supported<br/>Combine operations and temporaries"]
- F --> G["Capture eligible launch sequence"]
- G --> R["Replay launches"]
- R --> K["GPU still performs math<br/>and memory operations"]
-```
+![Separate host launches become one graph replay launch; the GPU still runs the same three illustrative kernels on fresh inputs.](assets/graph-replay.gif)
 
 Fusion and graph capture are independent techniques that can compose; not every compiled
 region fuses or captures. Replay is a saved launch plan, not a saved answer.
 
-**Graph padding: four places set, three diners**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- L["Live rows: A, B, C"] --> G["Captured capacity: 4 rows"]
- G --> R["A | B | C | inactive"]
- R --> O["Only valid rows may update<br/>request state or emit tokens"]
-```
-
-The extra row is capacity, not another request. Safe padding also covers KV writes and
-routing, not only the final output.
+For a four-row captured shape serving three requests, the fourth row is padding.
+It must not write KV, alter routing, or emit output for a real request.
 
 **Overlap hides work only when dependencies allow it**
 
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- S["Submit GPU work for round n"] --> G["GPU executes round n"]
- S --> C["CPU prepares eligible next work"]
- G --> J["Wait at the true dependency"]
- C --> J
- J --> N["Next dependent GPU work"]
-```
+![A timeline compares serial preparation with eligible CPU preparation overlapping GPU execution.](assets/cpu-gpu-overlap.gif)
 
-Toy timing: 2 ms of CPU preparation plus 8 ms of GPU work is 10 ms if serial, and can
-approach 8 ms if fully overlapped. Collectives need the same dependency analysis. These
+Toy timing: three serial rounds take `3 × (2 + 8) = 30 ms`. Overlapping
+eligible preparation takes `2 + 3 × 8 = 26 ms` including the initial preparation;
+the steady interval approaches 8 ms per round. Collectives need the same dependency analysis. These
 are illustrative lower bounds, not measured times.
 
 ## 11. Parallelism without mixing the terms
@@ -909,68 +568,8 @@ shapes, head sharding/replication, collectives, cache capacity, and supported
 kernel routes can all change. Measure both total throughput and throughput
 per allocated GPU under the same client and quality requirements.
 
-**Parallelism: first ask what is being split**
-
-**TP: one layer's tensor work**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- TX["One operation"] --> T0["Shard on GPU 0"]
- TX --> T1["Shard on GPU 1"]
- T0 --> TY["Required collective or sharded result"]
- T1 --> TY
-```
-
-**PP: the layer stack**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- P0["Early layers"] --> P1["Later layers"]
-```
-
-**DP: independent requests**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- D0["Request A"] --> D1["Model replica 0"]
- D2["Request B"] --> D3["Model replica 1"]
-```
-
 TP shares a calculation, PP hands activations between layer stages, and DP gives
 separate requests to replicas. Each replica can itself use TP or PP.
-
-**Experts, context, and serving stages split different things**
-
-**EP: expert ownership**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- ER["Routed tokens"] --> E0["Expert group 0"]
- ER --> E1["Expert group 1"]
- E0 --> EC["Combine token outputs"]
- E1 --> EC
-```
-
-**Context parallelism: one attention task**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- C0["Context or query partition 0"] --> CC["Required exchange or reduction"]
- C1["Context or query partition 1"] --> CC
-```
-
-**Prefill/decode disaggregation**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- S0["Prefill worker group"] -->|KV handoff| S1["Decode worker group"]
-```
 
 Context parallelism has several layouts; inspect the selected implementation. A KV
 handoff is a serving-stage transfer, not the same operation as splitting a matrix.
@@ -986,20 +585,7 @@ well-defined RNG handling.
 The output pipeline must honor EOS, stop strings, token limits, cancellation,
 and logprob alignment. String stops can cross token boundaries.
 
-**Sampling chooses a token; output handling decides what to send**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- H["Selected hidden rows"] --> L["Vocabulary logits"]
- L --> R["Apply supported request rules<br/>Masks, penalties, temperature"]
- R --> S["Greedy argmax or stochastic sample"]
- S --> T["Token ID and requested logprobs"]
- T --> O["Detokenize and check stopping"]
- O --> C["Stream valid text<br/>or finish request"]
-```
-
-This groups responsibilities, not a mandated ordering of all logits processors. A token
+The selected implementation determines the ordering of logits processors. A token
 ID is not a network packet; stop strings may span several IDs.
 
 **Speculation analogy:** an assistant drafts several words; the main model checks
@@ -1024,16 +610,7 @@ cache rollback/frontiers, EOS inside a proposed block, and padded rows.
 
 **Speculation: commit only the verified prefix**
 
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- D["Draft proposes A, B, C"] --> V["Target verifies proposal"]
- V --> A["Illustration: accept A and B"]
- V --> R["Reject C<br/>Choose correction by algorithm"]
- A --> K["Commit accepted output<br/>and valid cache frontier"]
- R --> K
- K --> N["Continue drafting"]
-```
+![A greedy toy example accepts two draft tokens, rejects the remaining suffix, and commits a target correction.](assets/speculative-decoding.gif)
 
 If a round commits 3 output tokens and costs 4 ms, versus 2 ms per ordinary token, its
 illustrative gain is `3×2/4 = 1.5×`. Count bonus/correction tokens consistently;
@@ -1054,26 +631,8 @@ simulated acceptance cannot establish real model quality.
 This is a navigation map, not a guarantee that every combination works for
 every model, backend, and hardware generation.
 
-**Features attach to specific boundaries**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- U["Request inputs"] --> I["Input processing"]
- MM["Multimodal features<br/>and token alignment"] --> I
- I --> M["Model execution"]
- L["LoRA adapter identity"] --> M
- H["Hybrid or recurrent state"] --> M
- M --> C["Cache ownership"]
- C <--> K["KV connector transfers"]
- M --> O["Output task"]
- O --> G["Generation and grammar masks"]
- O --> P["Embedding or pooling result"]
- G --> T["Tool or reasoning parser<br/>and streaming protocol"]
-```
-
-Adapter and multimodal identity can also affect cache keys. This maps responsibilities;
-it does not assert that all combinations or this exact ordering are supported.
+Adapter and multimodal identity can also affect cache keys. These are responsibility boundaries;
+they do not establish that all combinations are supported.
 
 ## 14. Diagnose performance from the outside inward
 
@@ -1088,18 +647,6 @@ request TPOT ≈ (E2E - TTFT) / (output_tokens - 1), when output_tokens > 1
 Streaming buffering and the benchmark's definitions matter. Percentile TTFT,
 percentile TPOT, and percentile output length cannot be combined into a valid
 percentile E2E estimate by simple multiplication.
-
-**A request has several clocks**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- A["Arrival"] --> B["Frontend and queue"]
- B --> C["Uncached prefill<br/>and first-token work"]
- C --> D["First token received"]
- D --> E["Remaining output arrives"]
- E --> F["Last token received"]
-```
 
 TTFT spans arrival to first receipt. E2E spans arrival to last receipt. If E2E is 210
 ms, TTFT is 30 ms, and output has 10 tokens, request TPOT is `(210−30)/9 = 20 ms`;
@@ -1117,21 +664,6 @@ individual gaps can differ.
 
 GPU utilization near 100% means the device is busy. It does not prove the
 right kernel is selected or that execution is efficient.
-
-**Choose evidence that matches the symptom**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- S["Slow request or low TPS"] --> T{"Where is the time?"}
- T --> A["Before readiness<br/>Loading, compile, capture"]
- T --> B["Before first token<br/>Queue, reuse, prefill"]
- T --> C["Between output tokens<br/>Decode, copies, communication"]
- A --> E["Timestamped logs and trace"]
- B --> E
- C --> E
- E --> H["One specific hypothesis"]
-```
 
 For wrong answers, inspect inputs, layouts, scales, and masks before tuning speed. For
 OOM or exit 137, inspect device and host/container evidence rather than diagnosing from
@@ -1152,31 +684,8 @@ may miss the cause. Amdahl's reminder: accelerating a fraction `f` by `s` gives
 an ideal whole-run speedup `1 / ((1-f) + f/s)`. Halving a kernel that occupies
 10% of elapsed time gives only about 5.3% overall, even before other costs.
 
-**A profile is a map back to source**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- W["Warm representative shapes"] --> C["Capture CPU and GPU timeline"]
- C --> S["Separate prefill, decode,<br/>draft, and transfer"]
- S --> K["Rank kernels by stage and shape"]
- K --> D["Find actual dispatch and source"]
- D --> H["Test one optimization hypothesis"]
- H --> V["Correctness, then matched timing"]
-```
-
 Two 5 ms kernels that overlap fully occupy a 5 ms wall-clock interval, not 10 ms. A
 collective can look slow because its peer arrives late.
-
-**Amdahl: shrinking one slice does not shrink the whole pie equally**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart LR
- A["Before: 100 ms<br/>Other: 90<br/>Hotspot: 10"] --> B["Make hotspot<br/>2 times faster"]
- B --> C["After: 95 ms<br/>Other: 90<br/>Hotspot: 5"]
- C --> D["Whole-run speedup<br/>100 / 95 = 1.053"]
-```
 
 For a 2× end-to-end target, first identify enough elapsed time to remove. A kernel-only
 gain must be followed by a serving measurement.
@@ -1192,18 +701,6 @@ Start with `vllm bench serve --help` for the installed client. A fixed-length
 test isolates execution changes; a multi-turn agentic replay includes arrival
 timing, history growth, branching, and cache lifecycle. Equal average lengths
 alone do not make those workloads equivalent.
-
-**A fair comparison keeps the experiment under control**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- W["Same workload and quality requirement"] --> A["Baseline server"]
- W --> B["Candidate server<br/>Declared change"]
- A --> M["Same warmup, timed window,<br/>drain and error accounting"]
- B --> M
- M --> R["Compare TPS and latency<br/>Record cache and acceptance"]
-```
 
 Fixed lengths are like a controlled kitchen drill. Agentic replay is a service with
 returning customers and growing orders. Measure both for different questions; record all
@@ -1243,18 +740,6 @@ editable Python install does not rebuild changed native kernels by itself.
 These guides were validated as documentation; the exercises below have not
 been run as new GPU experiments.
 
-**Read down to a kernel and trace results back up**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- A["Chat serving and AsyncLLM"] --> B["EngineCore and scheduler"]
- B --> C["KV manager and executor"]
- C --> D["Worker and model runner"]
- D --> E["Model, layers, backend, kernel"]
- E --> F["Output processor and stream"]
-```
-
 At each stop record four things: **input, output, owner, invariant**. This makes the
 source table above an investigation route rather than a list of filenames.
 
@@ -1279,16 +764,6 @@ only checks that a method was called.
 **Completion criterion:** predict each iteration on paper, then explain why
 the real result matches or why your mental model was incomplete.
 
-**Lab A: predict the schedule before running it**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart LR
- I["Scheduler fixture<br/>Prompt + decode"] --> P["Predict next round"]
- P --> R["Run behavior<br/>test"]
- R --> C["Compare budget,<br/>progress, ownership"]
-```
-
 A failing prediction is useful: locate the rule you missed, then make the assertion
 express the actual contract.
 
@@ -1301,19 +776,6 @@ or cancellation. Include an incompatible identity case when touching hashing.
 
 **Completion criterion:** explain why a resident compatible block can be reused,
 why an evicted or incompatible one cannot, and who releases the last reference.
-
-**Lab B: test the lifecycle, not only a cache hit**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- A["Request A creates prefix blocks"] --> B["Compatible B reuses them"]
- B --> C["Finish or cancel A"]
- C --> D["B still protects shared blocks"]
- D --> E["Release B; apply eviction pressure"]
- E --> F["Later request may need recomputation"]
- A --> G["Incompatible identity<br/>Must not reuse those blocks"]
-```
 
 Include a partial block and the final reference release. Memory correctness must survive
 both successful completion and cancellation.
@@ -1330,22 +792,6 @@ input layouts, scale conventions, padding, and output contracts must agree.
 
 **Completion criterion:** draw every tensor's logical and local shape and show
 numerical agreement for supported shapes, including a non-tile-aligned case.
-
-**Lab C: follow one tensor through every representation**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- W["Checkpoint tensor"] --> L["Load and TP-shard"]
- L --> P["Pack weights and scales"]
- P --> K["Selected projection kernel"]
- X["Known small input"] --> K
- K --> Y["Actual output"]
- X --> R["Independent mathematical reference"]
- W -->|Logical weights| R
- Y --> C["Compare values and shapes"]
- R --> C
-```
 
 Use the same logical weights in both paths. A packed byte layout is not itself the
 mathematical matrix.
@@ -1365,21 +811,6 @@ extend existing correctness suites for regression coverage.
 **Completion criterion:** another engineer can reproduce the gain and explain
 the correctness boundary using your evidence, without relying on your intuition.
 
-**Lab D: close the evidence loop**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- B["Measured baseline hotspot"] --> H["Specific source-level hypothesis"]
- H --> P["Small patch"]
- P --> C["Correctness and dispatch checks"]
- C --> A["Repeated matched A/B runs"]
- A --> D{"Useful end-to-end gain?"}
- D -->|Yes| R["Document tradeoffs and propose patch"]
- D -->|No| L["Record finding; revise hypothesis"]
- L --> H
-```
-
 Keep negative results. They prevent repeating a kernel experiment that looks promising
 in isolation but slows the actual workload.
 
@@ -1398,18 +829,6 @@ Use a small supported model for learning mechanics, then reproduce the relevant
 case on MiniMax. Large-model startup should not be the inner loop for a frontend
 or CPU scheduler experiment. A small model does not substitute for final
 MiniMax validation when a change affects its path.
-
-**Six stages, one concrete artifact at each stage**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- A["1. Draw the request path"] --> B["2. Predict batch timelines"]
- B --> C["3. Calculate a KV budget"]
- C --> D["4. Trace shapes and dispatch"]
- D --> E["5. Explain a measured trace"]
- E --> F["6. Submit a focused, tested change"]
-```
 
 Advance when you can explain your artifact without copying the guide. Use small cases
 for understanding and representative cases for final validation.
@@ -1435,20 +854,7 @@ with maintainers. Learn from existing implementations without importing a large
 unrelated redesign. A useful PR explains the failing behavior, the invariant
 restored, the tests, and any measured performance or quality tradeoff.
 
-**Recall the ownership chain before proposing a change**
-
-```mermaid
-%%{init: {"flowchart": {"htmlLabels": false, "padding": 24, "nodeSpacing": 30, "rankSpacing": 38}, "themeVariables": {"fontSize": "17px"}}}%%
-flowchart TD
- R["Request identity and lifetime"] --> S["Scheduling and budgets"]
- S --> M["Memory and valid rows"]
- M --> K["Math and selected kernels"]
- K --> O["Committed output and cleanup"]
- O --> E["Quality and performance evidence"]
- E --> P["Focused contribution<br/>with maintainer-aligned scope"]
-```
-
-Use the eight recall questions as a self-check against these boxes. A good contribution
+Use the eight recall questions to check your understanding of ownership. A good contribution
 explains both the improvement and the boundary it must preserve.
 
 ## Pinned source links

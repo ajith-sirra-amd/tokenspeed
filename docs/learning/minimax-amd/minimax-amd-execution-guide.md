@@ -26,10 +26,10 @@ The framework guides describe their pinned source revisions; they do not update
 the older GPU validation records or establish a new cross-framework benchmark.
 
 **Reading after a long break?** Follow the pictures and the short **math reminders**
-first. Each animated flow has a still version; expand **Play the flow** to watch,
-then collapse it to hide the motion. Blue highlights the stage being explained.
-The animations show logical steps, not measured GPU timings or kernel boundaries.
-Open an image on its own if you want a larger view.
+first. GIF animations show changing tokens and state, with short captions and
+worked examples you can read at your own pace. The model overview stays as a
+static map. Playback shows logical steps, not measured GPU timings or kernel
+boundaries. Open an image on its own for a larger view.
 
 ## Reading map
 
@@ -142,14 +142,7 @@ using the context and its learned weights.
 
 Inside each target block:
 
-![Decoder block: attention updates x, add the original x to get h, the FFN updates h, then add h back to get y. Side arrows carry the residual vectors around the calculations.](assets/decoder-block.png)
-
-<details>
-<summary>Play the flow: one token's vector through a decoder block</summary>
-
-![Six-stage animation highlighting the incoming vector, attention, first residual addition, FFN, second residual addition and next block.](assets/decoder-block.gif)
-
-</details>
+![A toy coordinate keeps its old value and adds two updates: 10 plus attention update 2 gives 12; adding FFN update -1 gives 11.](assets/decoder-update.gif)
 
 > **Math reminder — keep the draft, add the revision.**
 > `h = x + attention_update`, then `y = h + FFN_update`.
@@ -169,8 +162,10 @@ it does not subtract the vector's mean.
 > Dividing by that gives approximately `[0.85, 1.13]`. This toy calculation
 > leaves out the small numerical epsilon and learned scale; it shows the rescaling.
 
-The diagram shows the mathematics. An implementation may combine an addition,
-normalization and cross-GPU communication into one **kernel**, meaning a function
+The animation shows the residual mathematics; normalization and attention/FFN
+calculations are represented by their resulting updates. An implementation may
+combine an addition, normalization and cross-GPU communication into one **kernel**,
+meaning a function
 that runs on the GPU. Combining operations does not remove their mathematical jobs.
 
 After block 60, the final normalization and vocabulary projection produce
@@ -226,18 +221,11 @@ There are `57 x 128 = 7296` routed expert instances and 57 shared instances.
 A token uses four routed experts **in each MoE block**, not four across the
 whole model. A batch of many tokens may collectively use many more experts.
 
-![MoE example: the router selects four blue squares from 128 stored routed experts; one shared expert also runs, and their outputs are combined.](assets/expert-routing.png)
-
-<details>
-<summary>Play the flow: choose experts, compute, combine</summary>
-
 ![Animation showing the token vector arriving, the router scoring 128 experts, four being selected, four plus the shared expert computing, and their outputs being combined.](assets/expert-routing.gif)
 
 The highlighted expert IDs are illustrative. The model learns which experts
 to choose for each token and block. The stages do not imply that routed and
 shared expert kernels must execute serially.
-
-</details>
 
 > **Math reminder — mix contributions, rather than choosing one answer.**
 > Suppose the four normalized routing weights are `[0.4, 0.3, 0.2, 0.1]` and
@@ -436,14 +424,7 @@ the selected batch of token positions.
 5. TS streams text back. Finished or cancelled requests retire; reusable prefix
    blocks may remain cached while active request resources are released.
 
-![Serving flow: match the prompt prefix, prefill uncached positions, choose and stream a token, then loop between decode and token selection until stopping. The right exit releases the request.](assets/serving-loop.png)
-
-<details>
-<summary>Play the flow: prefill once, decode repeatedly</summary>
-
-![Animation following prefix lookup and prefill, then two trips around the decode/token-selection loop before the request finishes.](assets/serving-loop.gif)
-
-</details>
+![Prefill saves prompt KV and emits the first token; ordinary decode reads that history, appends one position, and emits the next token.](assets/prefill-decode.gif)
 
 The scheduler assembles each round across active requests; this picture follows
 one request. Prefill can run in several chunks. Its final scores select the

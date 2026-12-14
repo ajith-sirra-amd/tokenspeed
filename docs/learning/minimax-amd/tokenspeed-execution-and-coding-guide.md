@@ -11,6 +11,11 @@ and the [SGLang guide](sglang-execution-and-coding-guide.md) for the third runti
 The [MiniMax comparison](minimax-vllm-vs-tokenspeed.md) is a separate, dated
 implementation audit.
 
+GIFs illustrate changing state; the architecture map remains a static reference.
+Playback is deliberately slow and uses toy values, not measured GPU timings.
+Shared animations teach the concept; the linked source explains this framework's
+specific ownership and execution rules.
+
 ## Reading map and source version
 
 Read sections 1–4 for the request path, 5–9 for cache and execution contracts,
@@ -102,22 +107,7 @@ Real rounds also handle pause, transfer, recovery, and speculative state. The
 plan is more than a list of token IDs: it can carry cache operations, admissions,
 restores, aborts, and dependency information.
 
-```mermaid
-%%{init: {"sequence": {"width": 180, "height": 76, "actorMargin": 70, "messageMargin": 48, "boxMargin": 16, "wrap": true, "wrapPadding": 20, "actorFontSize": 18, "messageFontSize": 17}}}%%
-sequenceDiagram
-    participant C as Control thread
-    participant S as Scheduler
-    participant F as Forward thread
-    participant G as GPU
-    C->>S: Requests and completed<br/>operation feedback
-    S-->>C: Execution plan
-    C->>F: Submit plan
-    F->>G: Ordered copies<br/>and model work
-    C->>C: Receive and coordinate<br/>eligible next work
-    G-->>F: Completion and result
-    F-->>C: Result ready
-    C->>S: Commit result<br/>and ownership changes
-```
+![Eligible CPU preparation overlaps GPU work; results must be ready before dependent work or state commit.](assets/cpu-gpu-overlap.gif)
 
 **In-flight depth** allows work to overlap. Correctness must not depend on
 depth being exactly one or two. A late result must refer to the admission and
@@ -150,6 +140,8 @@ Cancellation, retraction, and finishing must respect forwards already in
 flight. A page still being read or written cannot be handed immediately to a
 different request without the defined ordering/fence.
 
+![A finished request leaves a live batch and new work uses the available capacity; prompt chunks share a token budget with decode rows.](assets/continuous-batching.gif)
+
 ## 5. Cache: what is reusable versus where it lives
 
 The [cache concepts document][cachedoc] deliberately separates logical tokens
@@ -176,6 +168,8 @@ This says nothing by itself about whether their physical states occupy 16,
 The [prefix layer][prefix] owns reuse logic, the [allocator][allocator] owns
 physical allocations, and the [coordinator][coordinator] connects admission
 across groups. Python maps the resulting plan into tensor/page operations.
+
+![Reuse seven compatible resident prefix positions, compute the new suffix, then read cached history during decode.](assets/prefix-reuse.gif)
 
 ### Cache tiers and transfer cost
 
@@ -259,6 +253,8 @@ The target model's sparse path and the draft model's dense attention must not
 be confused. They may share parts of the cache infrastructure while needing
 different configuration objects and kernel contracts.
 
+![Score context blocks with the indexer, select candidates, then read the selected main KV blocks.](assets/sparse-attention.gif)
+
 ## 8. Unified execution, graph replay, and request state
 
 The [unified-path contract][unified] makes eager and graph decode share metadata
@@ -276,6 +272,8 @@ Read [slot-state tests][slottests] when adding state indexed by request slot.
 Some state is exported/restored, some is constant, and some is reconstructed
 from accepted token history. Declare the category rather than relying on
 accidental persistence.
+
+![Graph replay submits a saved execution structure using refreshed inputs; the GPU still computes the answer.](assets/graph-replay.gif)
 
 ### Memory release is an execution feature
 
@@ -306,6 +304,10 @@ useful output per second = committed output tokens / total serving time
 
 Draft throughput by itself does not answer that question. Extra verification,
 KV state, and synchronization can outweigh saved target rounds.
+
+![A greedy toy example keeps a valid draft prefix, discards the rejected suffix, and commits a target correction.](assets/speculative-decoding.gif)
+
+This illustrates the commit boundary, not DSpark's exact draft/verification algorithm.
 
 ## 10. What “speed of light” execution tries to reduce
 
