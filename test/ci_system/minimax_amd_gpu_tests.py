@@ -497,6 +497,21 @@ def main() -> None:
                 check=True,
                 timeout=600,
             )
+        with (args.output / "native-fp4-probe.log").open("w") as log:
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "test.ci_system.minimax_amd_native_fp4_probe",
+                    "--output",
+                    str(args.output / "native-fp4-probe.json"),
+                ],
+                env=environment,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                check=True,
+                timeout=1200,
+            )
     if args.phase in (
         "smoke",
         "accuracy",
