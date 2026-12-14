@@ -292,3 +292,19 @@ Checkpoint verification includes single-file DSpark weights; a draft config
 alone is insufficient. Start with a TP4 smoke run with real acceptance before
 full GSM8K and matched 8K/1K throughput. A successful smoke run verifies a few
 responses, not full model accuracy or a throughput improvement.
+
+### Native FP4 larger-prefill qualification
+
+The experimental validation workflow admits 4,096- and 8,192-token prefill
+chunks in addition to the existing sizes. Full-graph execution captures the
+same chosen size; the target and draft models, precision, TP size and client
+workload remain unchanged. The generalized MiniMax FP4 expert reference and
+changed-input graph checks include both larger row counts.
+
+Use real-acceptance long-context retrieval and repeated-prefix checks before
+benchmarking a larger chunk. The saved per-request elapsed times include
+output generation, so they are correctness diagnostics rather than pure
+prefill throughput. A chunk-size throughput comparison must use the same
+fixed client workload on both sides. A larger chunk may improve prefill
+batching while delaying concurrent decode; passing correctness does not
+establish a serving improvement.

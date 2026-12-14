@@ -272,7 +272,7 @@ def _clamped_plan() -> dict:
 # routes, 4.0 only the tails. Up to 1024 rows run the decode stages, 1100 the
 # block stages; each applies the clamp.
 @pytest.mark.parametrize("limit", [1.0, 4.0])
-@pytest.mark.parametrize("m", [1, 64, 300, 1100])
+@pytest.mark.parametrize("m", [1, 64, 300, 1100, 4096, 8192])
 def test_clamped_swiglu_matches_reference(m: int, limit: float) -> None:
     w = _weights()
     reference_w = _weights()
@@ -918,7 +918,7 @@ def _generalized_plan() -> dict:
     )
 
 
-@pytest.mark.parametrize("m", [1, 64, 300, 1100])
+@pytest.mark.parametrize("m", [1, 64, 300, 1100, 4096, 8192])
 def test_generalized_swiglu_matches_reference_and_graph(m: int) -> None:
     w = _weights()
     reference_w = _weights()

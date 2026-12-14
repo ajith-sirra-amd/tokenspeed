@@ -510,11 +510,11 @@ def main() -> None:
         "agentic_paths",
         "agentic",
     ):
-        # AgentX retains its detailed files and emits bounded progress itself.
+        # Long workloads retain detailed files and emit bounded progress themselves.
         # Let those observations reach Actions while the long replay runs.
         with (
             nullcontext()
-            if args.phase == "agentic"
+            if args.phase in ("agentic", "long_context")
             else (args.output / "smoke.log").open("w")
         ) as log:
             subprocess.run(
