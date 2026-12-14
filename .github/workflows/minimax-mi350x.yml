@@ -1,0 +1,73 @@
+name: MiniMax AMD PR validation
+run-name: MiniMax PR fixes | MI355X | TP${{ inputs.tp }} ${{ inputs.tp == '4' && 'kernels, perf + GSM8K' || 'GSM8K' }}
+on:
+  workflow_dispatch:
+    inputs:
+      runner_label:
+        description: GPU runner label
+        type: choice
+        options: [mi355x]
+        default: mi355x
+      phase:
+        description: Combined PR validation
+        type: choice
+        options: [accuracy]
+        default: accuracy
+      tp:
+        description: Tensor parallel GPUs
+        type: choice
+        options: ['4', '8']
+        default: '4'
+      model_cache:
+        description: Model mount on host
+        type: string
+        default: /share_nfs/models
+      model_path:
+        description: Mounted model directory
+        type: string
+        default: /share_nfs/models/MiniMaxAI/MiniMax-M3.1-Flash
+permissions:
+  contents: read
+concurrency:
+  group: minimax-mi355x-bringup
+  cancel-in-progress: false
+jobs:
+  validate:
+    if: github.repository == 'ajith-sirra-amd/tokenspeed'
+    name: MiniMax MI355X / PR checks TP${{ inputs.tp }}
+    runs-on: [self-hosted, Linux, X64, mi355x]
+    timeout-minutes: 150
+    env:
+      MINIMAX_HARDWARE: MI355X
+      MINIMAX_TP: ${{ inputs.tp }}
+      HF_HUB_CACHE: ${{ inputs.model_cache }}
+      MINIMAX_MODEL_PATH: ${{ inputs.model_path }}
+    steps:
+      - name: Verify the intended host runner
+        id: verify_runner
+        run: test "$RUNNER_NAME" = tokenspeed-mi355x-01
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Python dependencies and image stack
+        timeout-minutes: 75
+        run: bash test/ci_system/minimax_amd_prepare.sh accuracy setup
+      - name: Validate MiniMax kernels and model construction
+        timeout-minutes: 70
+        run: bash test/ci_system/minimax_amd_prepare.sh accuracy tests
+      - name: Save preparation and kernel results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: minimax-mi355x-accuracy-${{ github.run_id }}
+          path: ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}
+          if-no-files-found: error
+          retention-days: 14
+      - name: Remove this run's container after completion or cancellation
+        if: always() && steps.verify_runner.outcome == 'success'
+        run: |
+          set -euo pipefail
+          container="ts-minimax-kernels-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if docker container inspect "$container" >/dev/null 2>&1; then
+            docker rm --force "$container"
+          fi
