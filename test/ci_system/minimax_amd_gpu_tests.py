@@ -500,6 +500,22 @@ def main() -> None:
                 check=True,
                 timeout=600,
             )
+    if args.phase == "kernels" and os.environ["MINIMAX_INDEX_CACHE_DTYPE"] == "nvfp4":
+        with (args.output / "fp4-index-decode-tune.log").open("w") as log:
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "test.ci_system.minimax_amd_fp4_index_decode_tune",
+                    "--output",
+                    str(args.output / "fp4-index-decode-tune.json"),
+                ],
+                env=environment,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                check=True,
+                timeout=900,
+            )
     if args.phase in (
         "smoke",
         "accuracy",

@@ -292,3 +292,14 @@ Checkpoint verification includes single-file DSpark weights; a draft config
 alone is insufficient. Start with a TP4 smoke run with real acceptance before
 full GSM8K and matched 8K/1K throughput. A successful smoke run verifies a few
 responses, not full model accuracy or a throughput improvement.
+
+## FP4 index decode launch experiment
+
+The isolated `fp4-index-decode-tune` probe sweeps 32/64/128/256 key partitions,
+4/8 warps, and 1/2 pipeline stages in the existing scorer. It covers 8K/128K
+contexts, batches 1/16 and one/four decode queries per request. Each candidate
+must reproduce production scores bitwise, including graph replay with shorter
+ragged lengths and restored lengths. Invalid candidates remain in the report
+but are excluded from timing. Five alternating timing rounds are retained.
+These are warm-cache scorer timings; production dispatch is unchanged and a
+serving comparison is required before selecting a launch change.
