@@ -140,6 +140,32 @@ def cache_entry_names(cache: Path) -> list[str]:
     return sorted(p.name for p in cache.iterdir()) if cache.is_dir() else []
 
 
+def read_recovery_evidence(directory: Path) -> dict:
+    """Recover bounded reports from the interrupted grid without changing them."""
+    files = {}
+    for name in (
+        "source-sha.txt",
+        "image-id.txt",
+        "host-gpu-admission.json",
+        "gluon-kernels.xml",
+        "gluon-tile-timings.json",
+        "gluon-kernels.log",
+    ):
+        path = directory / name
+        if not path.is_file():
+            files[name] = {"present": False}
+        elif path.stat().st_size > 2 * 1024**2:
+            files[name] = {"present": True, "error": "Report exceeds 2 MiB bound"}
+        else:
+            raw = path.read_bytes()
+            files[name] = {
+                "present": True,
+                "sha256": hashlib.sha256(raw).hexdigest(),
+                "text": raw.decode("utf-8"),
+            }
+    return files
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache-dir", type=Path, required=True)
@@ -195,9 +221,44 @@ def main() -> None:
             )
         ],
     }
+    # Fork-only recovery: inspect quota and retrieve this interrupted run's reports.
+    workspace = Path(os.environ["RUNNER_WORKSPACE"])
+    report["recovery"] = {
+        "run": 49270711651,
+        "files": read_recovery_evidence(workspace / ".minimax-results" / "49270711651"),
+        "checks": [
+            command_output(command)
+            for command in (
+                ["df", "-hT", str(workspace), "/tmp"],
+                ["df", "-hT", str(Path.home())],
+                ["df", "-i", str(workspace), "/tmp"],
+                ["quota", "-s"],
+                [
+                    "du",
+                    "-x",
+                    "-h",
+                    "--max-depth=1",
+                    str(Path.home() / "TS_Runner" / "_diag"),
+                ],
+                [
+                    "du",
+                    "-x",
+                    "-h",
+                    "--max-depth=1",
+                    str(workspace / ".minimax-results"),
+                ],
+            )
+        ],
+    }
     serialized = json.dumps(report, indent=2) + "\n"
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(serialized)
+    # Keep complete evidence in the artifact, without duplicating it into the
+    # runner log directory whose quota interrupted the original run.
+    for evidence in report["recovery"]["files"].values():
+        if "text" in evidence:
+            evidence["bytes"] = len(evidence.pop("text").encode("utf-8"))
+    serialized = json.dumps(report, indent=2) + "\n"
     print(serialized, end="")
 
 
