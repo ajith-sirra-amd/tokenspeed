@@ -32,17 +32,19 @@ esac
 result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID"
 mkdir -p "$result_dir"
 cp test/ci_system/minimax_amd_pr_heads.json "$result_dir/public-pr-heads.json"
-# Only this fork wrapper differs from the image already qualified on TP8.
-# Refuse reuse if any other tracked source or dependency file changes.
+# Reuse the validated runtime and override only the reviewed kernel sources.
+# All other tracked runtime/dependency files must retain the baseline fingerprint.
 runtime_source=00d77ae59373d8e0c9ea204bd52f011433ccd2a7
 image=sha256:e4a5138a072933365c5a2972212d01132fd1b1b001930cea86f08278af3a23fc
-expected_source_fingerprint=adb7daca22422547db2c489a6b5d87c0cb718a2821fcca0e266c1a8a5dc132aa
-actual_source_fingerprint=$(git ls-files -s -- . ':!test/ci_system/minimax_amd_prepare.sh' | sha256sum | cut -d ' ' -f 1)
+expected_source_fingerprint=25dd2b100015705f5a305c097576d97fc15080f76910f109c2cdd1296b2fee91
+actual_source_fingerprint=$(git ls-files -s -- . ':!tokenspeed-kernel-amd/python/tokenspeed_kernel_amd/ops/gfx950/moe/mxfp8.py' ':!tokenspeed-kernel/python/tokenspeed_kernel/ops/moe/_gluon/mxfp8.py' ':!tokenspeed-kernel/test/amd/gfx950/ops/moe/test_gluon_minimax_mxfp8.py' ':!test/ci_system/minimax_amd_prepare.sh' ':!test/ci_system/minimax_runner_storage.py' ':!test/ci_system/test_minimax_runner_storage.py' ':!test/ci_system/minimax_verify_kernel_overlay.py' ':!test/ci_system/test_minimax_kernel_overlay.py' | sha256sum | cut -d ' ' -f 1)
 [[ "$actual_source_fingerprint" == "$expected_source_fingerprint" ]]
+python3 test/ci_system/minimax_verify_kernel_overlay.py manifest --root "$GITHUB_WORKSPACE" --output "$result_dir/kernel-overlay.json"
 container="ts-minimax-kernels-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 printf '%s\n' "$runtime_source" > "$result_dir/runtime-source-sha.txt"
 printf '%s\n' "$GITHUB_SHA" > "$result_dir/harness-source-sha.txt"
 if [[ "$stage" == setup ]]; then
+    python3 test/ci_system/minimax_runner_storage.py --output "$result_dir/runner-storage.json"
     docker image inspect "$image" --format '{{.Id}}' > "$result_dir/image-id.txt"
     exit 0
 fi
@@ -57,6 +59,10 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 docker run --rm --network host --name "$container" --device /dev/kfd --device /dev/dri \
     --shm-size 16g \
+    --mount "type=bind,src=$GITHUB_WORKSPACE/tokenspeed-kernel/python,dst=/candidate/kernel,readonly" \
+    --mount "type=bind,src=$GITHUB_WORKSPACE/tokenspeed-kernel-amd/python,dst=/candidate/amd,readonly" \
+    --mount "type=bind,src=$GITHUB_WORKSPACE/tokenspeed-kernel/test,dst=/workspace/tokenspeed-kernel/test,readonly" \
+    -e PYTHONPATH=/candidate/kernel:/candidate/amd \
     --mount "type=bind,src=$result_dir,dst=/results" \
     --mount "type=bind,src=$GITHUB_WORKSPACE/test/ci,dst=/workspace/test/ci,readonly" \
     --mount "type=bind,src=$GITHUB_WORKSPACE/test/ci_system,dst=/workspace/test/ci_system,readonly" \
@@ -73,6 +79,7 @@ docker run --rm --network host --name "$container" --device /dev/kfd --device /d
         python3 -m pip freeze > /results/packages.txt
     }
     trap cleanup_results EXIT
+    python3 test/ci_system/minimax_verify_kernel_overlay.py verify --manifest /results/kernel-overlay.json --output /results/kernel-overlay-loaded.json
     python3 -m pytest -q test/ci_system/test_verify_rocm_stack.py \
         --junitxml=/results/rocm-setup-tests.xml
     eval_config=test/ci/eval/minimax-m3.1-mxfp8-nvfp4-evalscope-gsm8k-amd.yaml
