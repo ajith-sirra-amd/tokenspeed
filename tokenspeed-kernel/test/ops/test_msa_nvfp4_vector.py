@@ -20,9 +20,6 @@
 
 """Direct index-score reductions versus decoded-key FP32 reference and graphs."""
 
-from test.ci_system.minimax_amd_fp4_index_decode_tune import capture
-from test.ci_system.minimax_amd_fp4_index_vector import compare, launch
-
 import pytest
 import torch
 from test_msa_nvfp4_index import _reference
@@ -33,6 +30,75 @@ from tokenspeed_kernel.ops.attention.msa._triton.vector_decode import (
 from utils import assert_no_triton_compile
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="requires GPU")
+
+
+def capture(call):
+    stream = torch.cuda.Stream()
+    stream.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(stream):
+        for _ in range(3):
+            call()
+    torch.cuda.current_stream().wait_stream(stream)
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        call()
+    graph.replay()
+    torch.cuda.synchronize()
+    return graph
+
+
+def compare(actual, expected):
+    torch.testing.assert_close(actual, expected, rtol=2e-5, atol=2e-5)
+    count = min(16, actual.shape[-1])
+    torch.testing.assert_close(
+        actual.topk(count, dim=-1).indices.sort(dim=-1).values,
+        expected.topk(count, dim=-1).indices.sort(dim=-1).values,
+        rtol=0,
+        atol=0,
+    )
+
+
+def launch(
+    query,
+    cache,
+    scores,
+    table,
+    seq,
+    query_len,
+    chunks,
+    warps,
+    block_q,
+    init_blocks,
+    local_blocks,
+):
+    _vector_decode_block_score_kernel[(seq.numel(), chunks)](
+        query,
+        cache,
+        scores,
+        table,
+        seq,
+        query_len,
+        query.shape[-1] ** -0.5,
+        query.stride(0),
+        query.stride(1),
+        query.stride(2),
+        cache.stride(0),
+        cache.stride(1),
+        scores.stride(0),
+        scores.stride(1),
+        scores.stride(2),
+        table.stride(0),
+        HEADS=query.shape[1],
+        HEAD_DIM=query.shape[-1],
+        BLOCK_Q=block_q,
+        BLOCK_K=128,
+        CHUNKS=chunks,
+        INIT_BLOCKS=init_blocks,
+        LOCAL_BLOCKS=local_blocks,
+        num_warps=warps,
+        num_stages=1,
+        enable_fp_fusion=False,
+    )
 
 
 def reference_scores(query, dense, table, seq, query_len, init_blocks, local_blocks):
@@ -79,7 +145,6 @@ def test_vector_score_reference_and_changed_length_graph(heads, query_len, chunk
     def call():
         out.fill_(-torch.inf)
         launch(
-            "vector",
             query,
             cache,
             out,
@@ -104,22 +169,28 @@ def test_vector_score_reference_and_changed_length_graph(heads, query_len, chunk
 def test_vector_score_reuses_compilation_for_live_query_width():
     torch.manual_seed(1734)
     values = torch.randn(256, 128, dtype=torch.bfloat16, device="cuda")
-    packed, _ = _reference(values)
+    packed, dense = _reference(values)
     cache = packed.view(2, 128, 72)
     table = torch.tensor([[0, 1]], device="cuda", dtype=torch.int32)
     seq = torch.tensor([253], device="cuda", dtype=torch.int32)
     queries = torch.randn(4, 1, 128, dtype=torch.bfloat16, device="cuda")
     out = torch.full((4, 1, 2), -torch.inf, device="cuda")
-    launch("vector", queries, cache, out, table, seq, 4, 4, 4, 4, 0, 1)
+    launch(queries, cache, out, table, seq, 4, 4, 4, 4, 0, 1)
     with assert_no_triton_compile(_vector_decode_block_score_kernel):
         for query_len in (1, 3, 4):
             out.fill_(-torch.inf)
-            launch("vector", queries, cache, out, table, seq, query_len, 4, 4, 4, 0, 1)
-            baseline = torch.full_like(out, -torch.inf)
-            launch(
-                "matrix", queries, cache, baseline, table, seq, query_len, 4, 4, 4, 0, 1
+            launch(queries, cache, out, table, seq, query_len, 4, 4, 4, 0, 1)
+            expected = torch.full_like(out, -torch.inf, device="cpu")
+            expected[:query_len] = reference_scores(
+                queries[:query_len],
+                dense.view(2, 128, 128),
+                table,
+                seq,
+                query_len,
+                0,
+                1,
             )
-            compare(out, baseline)
+            compare(out.cpu(), expected)
 
 
 def test_vector_score_reads_cache_offset_beyond_int32():
@@ -133,7 +204,7 @@ def test_vector_score_reads_cache_offset_beyond_int32():
     seq = torch.tensor([125], device="cuda", dtype=torch.int32)
     query = torch.randn(1, 1, 128, dtype=torch.bfloat16, device="cuda")
     out = torch.full((1, 1, 1), -torch.inf, device="cuda")
-    launch("vector", query, cache, out, table, seq, 1, 4, 4, 1, 0, 0)
+    launch(query, cache, out, table, seq, 1, 4, 4, 1, 0, 0)
     expected = reference_scores(
         query, dense.view(1, 128, 128), torch.zeros_like(table), seq, 1, 0, 0
     )
