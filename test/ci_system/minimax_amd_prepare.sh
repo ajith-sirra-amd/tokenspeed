@@ -32,15 +32,17 @@ esac
 result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID"
 mkdir -p "$result_dir"
 cp test/ci_system/minimax_amd_pr_heads.json "$result_dir/public-pr-heads.json"
-image="ts-minimax-gluon-ci:$GITHUB_SHA"
+# Only this fork wrapper differs from the image already qualified on TP8.
+# Refuse reuse if any other tracked source or dependency file changes.
+runtime_source=00d77ae59373d8e0c9ea204bd52f011433ccd2a7
+image=sha256:e4a5138a072933365c5a2972212d01132fd1b1b001930cea86f08278af3a23fc
+expected_source_fingerprint=adb7daca22422547db2c489a6b5d87c0cb718a2821fcca0e266c1a8a5dc132aa
+actual_source_fingerprint=$(git ls-files -s -- . ':!test/ci_system/minimax_amd_prepare.sh' | sha256sum | cut -d ' ' -f 1)
+[[ "$actual_source_fingerprint" == "$expected_source_fingerprint" ]]
 container="ts-minimax-kernels-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+printf '%s\n' "$runtime_source" > "$result_dir/runtime-source-sha.txt"
+printf '%s\n' "$GITHUB_SHA" > "$result_dir/harness-source-sha.txt"
 if [[ "$stage" == setup ]]; then
-    docker build --network host --progress plain --file docker/Dockerfile.amd --tag "$image-base" . \
-        2>&1 | tee "$result_dir/docker-build.log"
-    # The runner's Docker bridge cannot resolve GitHub during partial-clone fetches.
-    docker build --network host --progress plain --build-arg "BASE_IMAGE=$image-base" \
-        --file test/ci_system/minimax_amd_ci.Dockerfile --tag "$image" . \
-        2>&1 | tee "$result_dir/dependency-build.log"
     docker image inspect "$image" --format '{{.Id}}' > "$result_dir/image-id.txt"
     exit 0
 fi
@@ -86,6 +88,15 @@ docker run --rm --network host --name "$container" --device /dev/kfd --device /d
             --config test/ci/ut/ut-runtime-minimax-m3.1-amd.yaml \
             --runner amd-mi35x-1gpu-test --skip-stage install \
             --result-json /results/ut-pipeline-result.json
+    fi
+    # Complete accuracy before the performance gate; both retain their thresholds.
+    python3 test/ci_system/pipeline.py execute \
+        --config "$eval_config" \
+        --runner "amd-mi35x-${MINIMAX_TP}gpu-test" \
+        --skip-stage install --skip-stage eval.install \
+        --result-json /results/eval-pipeline-result.json
+    cp -a .ci-artifacts /results/eval-ci-artifacts
+    if [[ "$MINIMAX_TP" == 4 ]]; then
         perf_config=test/ci/perf/minimax-m3.1-mxfp8-nvfp4-tp4-evalscope-random-amd.yaml
         python3 -m test.ci_system.minimax_amd_local_eval_config \
             --config "$perf_config" --model "$MINIMAX_MODEL_PATH" \
@@ -97,9 +108,5 @@ docker run --rm --network host --name "$container" --device /dev/kfd --device /d
             --result-json /results/perf-pipeline-result.json
         cp -a .ci-artifacts /results/perf-ci-artifacts
     fi
-    python3 test/ci_system/pipeline.py execute \
-        --config "$eval_config" \
-        --runner "amd-mi35x-${MINIMAX_TP}gpu-test" \
-        --skip-stage install --skip-stage eval.install \
-        --result-json /results/eval-pipeline-result.json
+
 ' 2>&1 | tee "$result_dir/pipeline.log"
