@@ -279,3 +279,7 @@ metrics and independently check that draft/verify work occurred and that the
 saved acceptance counts agree with the counters. Do not enable synthetic
 acceptance for accuracy. Measure throughput only after these checks pass;
 fixed-length results remain separate from agentic replay.
+
+The Quark loader runtime suite runs in a separate pytest process from the
+kernel suite, avoiding the two test packages sharing the same import name.
+A collection failure does not establish a numerical kernel failure.
