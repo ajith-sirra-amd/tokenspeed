@@ -26,6 +26,9 @@ test "$RUNNER_NAME" = tokenspeed-mi355x-01
 test "${1:?phase}" = kernels
 case "${2:?stage}" in
     setup)
+        result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID"
+        mkdir -p "$result_dir"
+        python3 test/ci_system/minimax_runner_storage.py --output "$result_dir/runner-storage.json"
         echo "Gluon MXFP8 kernel validation; using the cached tested toolchain"
         ;;
     tests)

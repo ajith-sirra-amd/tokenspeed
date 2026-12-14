@@ -174,7 +174,18 @@ def main():
                     candidates=candidates,
                 )
                 cases.append(row)
-                print(json.dumps(row), flush=True)
+                checkpoint = args.output.with_suffix(".tmp")
+                checkpoint.write_text(
+                    json.dumps(
+                        dict(scope="paired kernel-only timings", cases=cases), indent=2
+                    )
+                    + "\n"
+                )
+                checkpoint.replace(args.output)
+                print(
+                    json.dumps({k: v for k, v in row.items() if k != "candidates"}),
+                    flush=True,
+                )
         del bank
         torch.cuda.empty_cache()
     args.output.write_text(
