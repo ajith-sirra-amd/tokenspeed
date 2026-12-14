@@ -434,6 +434,7 @@ def main() -> None:
                 "nvfp4-index",
                 [
                     "ops/test_msa_nvfp4_index.py",
+                    str(ROOT / "ops/test_msa_nvfp4_vector.py"),
                     str(ROOT / "amd/gfx950/ops/moe/test_gluon_mxfp4_a4w4_gfx950.py"),
                     str(
                         ROOT
@@ -501,14 +502,14 @@ def main() -> None:
                 timeout=600,
             )
     if args.phase == "kernels" and os.environ["MINIMAX_INDEX_CACHE_DTYPE"] == "nvfp4":
-        with (args.output / "fp4-index-decode-tune.log").open("w") as log:
+        with (args.output / "fp4-index-vector.log").open("w") as log:
             subprocess.run(
                 [
                     sys.executable,
                     "-m",
-                    "test.ci_system.minimax_amd_fp4_index_decode_tune",
+                    "test.ci_system.minimax_amd_fp4_index_vector",
                     "--output",
-                    str(args.output / "fp4-index-decode-tune.json"),
+                    str(args.output / "fp4-index-vector.json"),
                 ],
                 env=environment,
                 stdout=log,

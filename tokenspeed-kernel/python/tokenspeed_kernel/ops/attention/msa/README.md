@@ -54,3 +54,21 @@ timings of the complete index operation (write, score and Top-K), not serving
 throughput or evidence about the main KV cache. The standalone experiment
 uses ordinary temporary Torch tensors; it does not change runtime allocations
 or kernel selection.
+
+### Narrow-query vector experiment
+
+`_triton/vector_decode.py` is an experimental scorer invoked only by tests
+and `test/ci_system/minimax_amd_fp4_index_vector.py`. Production dispatch is
+unchanged. The candidate loads a compact page once, decodes it to BF16 in
+registers, and reuses it for direct FP32 vector reductions across the local
+query heads and tokens. It avoids padding a narrow query to a matrix tile;
+its value depends on measured reduction and memory-access costs.
+
+Reduction order changes, so qualification compares every score to an
+independent FP32 reference (rtol/atol 2e-5), and requires exact selected block
+sets in each tested case. This numerical tolerance is not a guarantee that
+all possible near-tied scores select the same blocks. Full serving accuracy
+remains required before any production use. Tests cover empty/ragged
+requests, causal masking, forced blocks, changing graph lengths, runtime
+query widths without recompilation, and cache addresses beyond 2 GiB.
+No persistent runtime allocation or model precision setting changes.
