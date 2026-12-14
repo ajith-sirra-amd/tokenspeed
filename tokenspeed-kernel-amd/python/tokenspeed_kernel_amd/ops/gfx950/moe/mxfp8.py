@@ -112,9 +112,9 @@ def gluon_mxfp8_precomputed_moe_apply_gfx950(
             (cols < N)[:, None] & (group_k < K // 32)[None, :],
             other=127,
         )
-        a = gl.convert_layout(a, a_dot)
+        a = gl.convert_layout(a, a_dot).to(gl.float8e4nv, bitcast=True)
         sa = gl.convert_layout(sa, a_scale)
-        b = gl.convert_layout(b.T, b_dot)
+        b = gl.convert_layout(b.T, b_dot).to(gl.float8e4nv, bitcast=True)
         sb = gl.convert_layout(sb, b_scale)
         acc = gl.amd.cdna4.mfma_scaled(a, sa, "e4m3", b, sb, "e4m3", acc)
         if GATE_UP:
@@ -128,7 +128,7 @@ def gluon_mxfp8_precomputed_moe_apply_gfx950(
                 (cols < N)[:, None] & (group_k < K // 32)[None, :],
                 other=127,
             )
-            up = gl.convert_layout(up.T, b_dot)
+            up = gl.convert_layout(up.T, b_dot).to(gl.float8e4nv, bitcast=True)
             su = gl.convert_layout(su, b_scale)
             up_acc = gl.amd.cdna4.mfma_scaled(a, sa, "e4m3", up, su, "e4m3", up_acc)
     if GATE_UP:
@@ -206,12 +206,14 @@ def launch_gluon_mxfp8_precomputed_moe_apply_gfx950(
         device=codes.device,
         dtype=torch.bfloat16 if gate_up else torch.float32,
     )
+    # Scaled MFMA interprets E4M3 bytes directly. Byte loads also give masked
+    # tails an exact zero without an unsupported integer-to-FP8 cast.
     gluon_mxfp8_precomputed_moe_apply_gfx950[
         (triton.cdiv(sorted_ids.numel(), block_m), triton.cdiv(n, 128))
     ](
-        codes,
+        codes.view(torch.uint8),
         scales.view(torch.uint8),
-        weights,
+        weights.view(torch.uint8),
         weight_scales.view(torch.uint8),
         sorted_ids,
         sorted_experts,
