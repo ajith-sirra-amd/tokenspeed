@@ -308,3 +308,19 @@ prefill throughput. A chunk-size throughput comparison must use the same
 fixed client workload on both sides. A larger chunk may improve prefill
 batching while delaying concurrent decode; passing correctness does not
 establish a serving improvement.
+
+### Separate profiling windows
+
+The experimental client records one prefill forward from an idle server, then
+drains that request wave. For decode it submits a fresh wave with 1,024 forced
+output tokens, waits for generated text from every streaming response, and
+captures four forwards. The server uses ordinary step-count profiling for both
+windows. This avoids the stage-based profiler's incorrect CPU trace filename
+when prefill and decode batches interleave.
+
+Raw captures remain under `captures/EXTEND` and `captures/DECODE`. Copies under
+`traces` carry explicit window names. CPU annotations must confirm pure prefill
+or pure decode in the corresponding window; all decode forwards must retain
+the requested concurrency. Every rank must have actual GPU events. Report the
+observed prefill batch size, which can be smaller than client concurrency.
+Kernel duration sums are diagnostic evidence, not untraced serving throughput.
