@@ -5109,3 +5109,7 @@ retain no persistent allocation or external-library state.
 The MXFP8 expert tile experiment compares 16-row native scaled MFMAs with
 the original 32-row tile. It keeps the weight format, activation, FP32 route
 combination, and caller-owned tensor lifetimes unchanged.
+
+The fork-only follow-up sweeps row, output-column, and reduction tile sizes.
+It validates each candidate before timing and remeasures the original and
+selected configurations after the sweep. Production selection stays unchanged.

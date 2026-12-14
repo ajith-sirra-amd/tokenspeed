@@ -22,8 +22,11 @@
 
 import argparse
 import json
+import random
 import statistics
 import sys
+from functools import partial
+from itertools import product
 from pathlib import Path
 
 import torch
@@ -44,7 +47,7 @@ from tokenspeed_kernel_amd.ops.gfx950.moe.mxfp8 import (
 )
 
 
-def apply_tile(x, bank, ids, weights, block_m):
+def apply_tile(x, bank, ids, weights, block_m, block_n, block_k):
     sorted_ids, experts, _, valid = moe_align_block_size_device(
         ids, weights, 128, block_m
     )
@@ -56,6 +59,8 @@ def apply_tile(x, bank, ids, weights, block_m):
         beta=bank.swiglu_beta,
         limit=bank.swiglu_arg.limit,
         block_m=block_m,
+        block_n=block_n,
+        block_k=block_k,
     )
     activated = project(
         q,
@@ -124,30 +129,49 @@ def main():
                 )
                 weights = torch.rand(tokens, top_k, device="cuda")
                 weights /= weights.sum(dim=-1, keepdim=True)
-                baseline = apply_tile(x, bank, ids, weights, 32)
-                candidate = apply_tile(x, bank, ids, weights, 16)
-                error = (
-                    torch.linalg.vector_norm(candidate.float() - baseline.float())
-                    / torch.linalg.vector_norm(baseline.float())
-                ).item()
-                assert error < 0.01, error
-                # Alternate timing order to reduce systematic ordering bias.
-                order = (32, 16) if (tokens + top_k + tp) % 3 else (16, 32)
-                timing = {
-                    tile: timed_graph(
-                        lambda tile=tile: apply_tile(x, bank, ids, weights, tile)
+                baseline_config = (32, 128, 128)
+                baseline = apply_tile(x, bank, ids, weights, *baseline_config)
+                configs = list(product((16, 32), (64, 128, 256), (128, 256, 512)))
+                random.Random(7219 + tp + tokens + top_k).shuffle(configs)
+                candidates = []
+                for config in configs:
+                    candidate = apply_tile(x, bank, ids, weights, *config)
+                    error = (
+                        torch.linalg.vector_norm(candidate.float() - baseline.float())
+                        / torch.linalg.vector_norm(baseline.float())
+                    ).item()
+                    assert error < 0.01, (config, error)
+                    samples = timed_graph(
+                        partial(apply_tile, x, bank, ids, weights, *config)
                     )
-                    for tile in order
-                }
+                    candidates.append(
+                        dict(
+                            config=config,
+                            normalized_rms_error=error,
+                            samples_ms=samples,
+                        )
+                    )
+                selected = min(
+                    candidates, key=lambda c: statistics.median(c["samples_ms"])
+                )
+                # Remeasure baseline and selected config after the exploratory sweep.
+                baseline_samples = timed_graph(
+                    partial(apply_tile, x, bank, ids, weights, *baseline_config)
+                )
+                selected_samples = timed_graph(
+                    partial(apply_tile, x, bank, ids, weights, *selected["config"])
+                )
                 row = dict(
                     tp=tp,
                     tokens=tokens,
                     top_k=top_k,
-                    normalized_rms_error=error,
-                    baseline_ms=timing[32],
-                    candidate_ms=timing[16],
-                    speedup=statistics.median(timing[32])
-                    / statistics.median(timing[16]),
+                    normalized_rms_error=selected["normalized_rms_error"],
+                    baseline_ms=baseline_samples,
+                    candidate_ms=selected_samples,
+                    speedup=statistics.median(baseline_samples)
+                    / statistics.median(selected_samples),
+                    selected_config=selected["config"],
+                    candidates=candidates,
                 )
                 cases.append(row)
                 print(json.dumps(row), flush=True)
