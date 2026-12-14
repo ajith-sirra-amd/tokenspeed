@@ -176,6 +176,21 @@ def check_dspark_metrics(metrics: str, *, decoding: str) -> dict:
     }
 
 
+def agentic_cache_capacity(device_tokens: int, host_tokens: int) -> tuple[int, float]:
+    """Keep Host token capacity fixed when changing the Device cache budget.
+
+    Both values count logical tokens, including target and draft cache fields.
+    Runtime memory admission still checks actual Device/Host allocation sizes.
+    """
+    if any(
+        type(n) is not int or n <= 0 or n % 128 for n in (device_tokens, host_tokens)
+    ):
+        raise ValueError(
+            "Device and Host capacities must be positive multiples of 128 tokens"
+        )
+    return device_tokens, host_tokens / device_tokens
+
+
 def run_smoke(
     cache: Path,
     output: Path,
@@ -217,6 +232,22 @@ def run_smoke(
     )
     (output / "smoke-checkpoint.json").write_text(json.dumps(checkpoint, indent=2))
     agentic_validation = validation in ("agentic_paths", "agentic")
+    if agentic_validation:
+        device_tokens, host_ratio = agentic_cache_capacity(
+            int(os.environ["MINIMAX_AGENTIC_DEVICE_TOKENS"]), 8388608
+        )
+        (output / "agentic-cache-capacity.json").write_text(
+            json.dumps(
+                {
+                    "device_tokens": device_tokens,
+                    "host_tokens": 8388608,
+                    "host_ratio": host_ratio,
+                    "scope": "Requested logical capacities; inspect actual arena allocation and memory admission logs",
+                },
+                indent=2,
+            )
+            + "\n"
+        )
     max_sequences = 128 if agentic_validation else 64
     context_limit = {
         "smoke": 4096,
@@ -251,7 +282,7 @@ def run_smoke(
         str(context_limit),
         "--max-total-tokens",
         (
-            "2097152"
+            str(device_tokens)
             if agentic_validation
             else ("655360" if validation != "smoke" else "16384")
         ),
@@ -288,7 +319,7 @@ def run_smoke(
                 *(
                     [
                         "--kvstore-ratio",
-                        "4",
+                        str(host_ratio),
                         "--kvstore-io-backend",
                         host_cache_io,
                         "--kvstore-write-policy",

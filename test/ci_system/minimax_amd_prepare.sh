@@ -169,7 +169,7 @@ docker run --rm "${common[@]}" "${groups[@]}" --name "$kernel_name" \
     "${devices[@]}" "${source_mount[@]}" \
     --mount "type=bind,src=$environment_dir,dst=/runner-env" \
     -e BRINGUP_PHASE="$phase" -e BRINGUP_STAGE="$stage" -e GITHUB_SHA -e HF_HUB_CACHE \
-    -e MINIMAX_MODEL_PATH -e MINIMAX_HARDWARE -e MINIMAX_AGENTIC_CONCURRENCY \
+    -e MINIMAX_MODEL_PATH -e MINIMAX_HARDWARE -e MINIMAX_AGENTIC_CONCURRENCY -e MINIMAX_AGENTIC_DEVICE_TOKENS \
     -e MINIMAX_EXECUTION_MODE -e MINIMAX_BENCHMARK_CONCURRENCIES \
     -e MINIMAX_TP -e MINIMAX_MOE_BACKEND -e MINIMAX_INDEX_CACHE_DTYPE -e MINIMAX_DECODING -e MINIMAX_PREFILL_CHUNK_SIZE -e MINIMAX_HOST_CACHE_IO \
     -e AITER_JIT_DIR=/runner-env/aiter-jit \

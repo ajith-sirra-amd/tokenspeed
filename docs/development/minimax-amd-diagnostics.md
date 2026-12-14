@@ -292,3 +292,20 @@ Checkpoint verification includes single-file DSpark weights; a draft config
 alone is insufficient. Start with a TP4 smoke run with real acceptance before
 full GSM8K and matched 8K/1K throughput. A successful smoke run verifies a few
 responses, not full model accuracy or a throughput improvement.
+
+### AgentX cache residency comparison
+
+The experimental workflow's `agentic_device_tokens` input controls the GPU
+cache budget. Host capacity stays at 8,388,608 logical tokens by adjusting
+`--kvstore-ratio`, so enlarging GPU storage does not multiply the RAM budget.
+`agentic-cache-capacity.json` records both requested capacities. Actual byte
+cost depends on target/draft cache formats, allocator padding and workspaces;
+startup memory admission remains authoritative.
+
+Compare Device and Host prefix-hit counters separately over the measured
+client window. A high combined hit percentage can still mean substantial
+Host-to-Device traffic. Keep the client corpus, acceptance, prefill size,
+precision and source fixed when isolating a capacity change. Cache retention
+changes the mix of completed replay traces, so report lengths and latency as
+well as aggregate throughput. A larger GPU cache is a configuration change,
+not a kernel-speedup claim.

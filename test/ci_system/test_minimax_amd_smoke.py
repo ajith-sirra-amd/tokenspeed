@@ -192,3 +192,24 @@ def test_sa_synthetic_cannot_qualify_accuracy(tmp_path, validation):
             index_cache_dtype="bfloat16",
             moe_backend="aiter_mxfp8",
         )
+
+
+@pytest.mark.parametrize("device_tokens", [2097152, 4194304, 8388608])
+def test_agentic_cache_capacity_preserves_host_token_budget(device_tokens):
+    from test.ci_system.minimax_amd_smoke import agentic_cache_capacity
+
+    device, ratio = agentic_cache_capacity(device_tokens, 8388608)
+    assert device == device_tokens
+    # The allocator resolves host pages from the device page count and ratio.
+    assert int((device // 128) * ratio) * 128 == 8388608
+
+
+@pytest.mark.parametrize(
+    "device,host",
+    [(0, 128), (-128, 128), (129, 128), (128, 0), (128, 129), (True, 128)],
+)
+def test_agentic_cache_capacity_rejects_invalid_page_budgets(device, host):
+    from test.ci_system.minimax_amd_smoke import agentic_cache_capacity
+
+    with pytest.raises(ValueError, match="multiples of 128"):
+        agentic_cache_capacity(device, host)

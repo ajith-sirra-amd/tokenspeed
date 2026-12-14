@@ -1,5 +1,5 @@
 name: MiniMax AMD validation
-run-name: MiniMax-M3.1-Flash | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | ${{ inputs.moe_backend == 'gluon' && 'Native FP4' || 'MXFP8' }} TP${{ inputs.tp }} ${{ inputs.index_cache_dtype == 'nvfp4' && 'FP4 index' || 'BF16 index' }} ${{ inputs.decoding == 'dspark_sa' && 'DSpark synthetic 2.88' || (inputs.decoding == 'dspark' && 'DSpark real' || 'target') }} | ${{ inputs.phase == 'benchmark' && format('8K-1K C{0}', inputs.benchmark_concurrencies) || (inputs.phase == 'agentic' && format('AgentX C{0} PF{1}', inputs.agentic_concurrency, inputs.prefill_chunk_size) || (inputs.phase == 'profile' && format('128K C{0} Top10', inputs.agentic_concurrency) || (inputs.phase == 'kernels' && inputs.index_cache_dtype == 'nvfp4' && 'Quark FP4 loader + kernel checks' || inputs.phase))) }}
+run-name: MiniMax-M3.1-Flash | ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | ${{ inputs.moe_backend == 'gluon' && 'Native FP4' || 'MXFP8' }} TP${{ inputs.tp }} ${{ inputs.index_cache_dtype == 'nvfp4' && 'FP4 index' || 'BF16 index' }} ${{ inputs.decoding == 'dspark_sa' && 'DSpark synthetic 2.88' || (inputs.decoding == 'dspark' && 'DSpark real' || 'target') }} | ${{ inputs.phase == 'benchmark' && format('8K-1K C{0}', inputs.benchmark_concurrencies) || (inputs.phase == 'agentic' && format('AgentX C{0} PF{1} KV{2}', inputs.agentic_concurrency, inputs.prefill_chunk_size, inputs.agentic_device_tokens) || (inputs.phase == 'profile' && format('128K C{0} Top10', inputs.agentic_concurrency) || (inputs.phase == 'kernels' && inputs.index_cache_dtype == 'nvfp4' && 'Quark FP4 loader + kernel checks' || inputs.phase))) }}
 
 on:
   workflow_dispatch:
@@ -78,6 +78,12 @@ on:
         default: '512'
         type: choice
         options: ['512', '1024', '2048']
+      agentic_device_tokens:
+        description: AgentX GPU cache tokens (Host capacity stays at 8388608 tokens)
+        required: true
+        default: '2097152'
+        type: choice
+        options: ['2097152', '4194304', '8388608']
       host_cache_io:
         description: Host cache transfer backend for agentic validation
         required: true
@@ -117,6 +123,7 @@ jobs:
       MINIMAX_PREFILL_CHUNK_SIZE: ${{ inputs.prefill_chunk_size }}
       MINIMAX_HOST_CACHE_IO: ${{ inputs.host_cache_io }}
       MINIMAX_AGENTIC_CONCURRENCY: ${{ inputs.agentic_concurrency }}
+      MINIMAX_AGENTIC_DEVICE_TOKENS: ${{ inputs.agentic_device_tokens }}
     steps:
       - name: Verify the intended host runner
         id: verify_runner
