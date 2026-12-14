@@ -23,7 +23,8 @@ from __future__ import annotations
 import pytest
 import torch
 import torch.nn.functional as F
-from tokenspeed_kernel.numerics.torch.activation import eager_silu_and_mul
+from tokenspeed_kernel._triton import gl, gluon
+from tokenspeed_kernel.numerics.torch.activation import eager_silu_and_mul, swiglu
 from tokenspeed_kernel.numerics.torch.moe import torch_moe_experts
 from tokenspeed_kernel.numerics.torch.quantization import (
     dequantize_mxfp4,
@@ -204,7 +205,9 @@ def _launch(
         topk_weights,
         topk_ids,
         do_finalize,
+        swiglu_alpha=1.0,
         swiglu_limit=swiglu_limit,
+        swiglu_beta=0.0,
         shared=shared,
         prepared=None,
     )
@@ -241,8 +244,8 @@ def test_matches_reference(m: int) -> None:
 class _SwigluArg:
     """The clamp attributes the registered kernel reads from the layer."""
 
-    def __init__(self, limit: float) -> None:
-        self.alpha = 1.0
+    def __init__(self, limit: float, alpha: float) -> None:
+        self.alpha = alpha
         self.limit = limit
 
 
@@ -273,7 +276,7 @@ def _clamped_plan() -> dict:
 def test_clamped_swiglu_matches_reference(m: int, limit: float) -> None:
     w = _weights()
     reference_w = _weights()
-    w.swiglu_arg = _SwigluArg(limit)
+    w.swiglu_arg = _SwigluArg(limit, 1.0)
     plan = _clamped_plan()
     assert plan["apply_kernel_name"] == "gluon_mxfp4_a4w4_moe_apply_gfx950"
     moe_process_weights(plan, w)
@@ -844,3 +847,170 @@ def test_column_slices_do_not_recompile(monkeypatch) -> None:
         for m in (601, 777, 1000, 1500):
             run(m)
     torch.cuda.synchronize()
+
+
+@gluon.jit
+def _generalized_activation(gate_ptr, up_ptr, out_ptr, SHARED: gl.constexpr):
+    idx = gl.arange(0, 256, gl.BlockedLayout([1], [64], [4], [0]))
+    gate = gl.load(gate_ptr + idx)
+    up = gl.load(up_ptr + idx)
+    out = mxfp4_gemm._silu_and_mul(gate, up, 0, 0, SHARED, 1.702, 7.0, 1.0)
+    gl.store(out_ptr + idx, out)
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_generalized_swiglu_clamp_boundaries(shared: bool) -> None:
+    values = torch.tensor(
+        [
+            -32,
+            -8,
+            -7.03125,
+            -7,
+            -6.96875,
+            -1,
+            -0.03125,
+            -0.0,
+            0.0,
+            0.03125,
+            1,
+            6.96875,
+            7,
+            7.03125,
+            8,
+            32,
+        ],
+        device="cuda",
+        dtype=torch.bfloat16,
+    )
+    gate = values.repeat_interleave(16).float()
+    up = values.repeat(16).float()
+    actual = torch.empty_like(gate, dtype=torch.bfloat16)
+    _generalized_activation[(1,)](gate, up, actual, shared)
+    expected = (
+        swiglu(
+            torch.cat((gate.bfloat16(), up.bfloat16())).reshape(1, -1),
+            alpha=1.702,
+            limit=7.0,
+            beta=1.0,
+        )
+        .bfloat16()
+        .flatten()
+    )
+    torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+
+
+def _generalized_plan() -> dict:
+    return moe_plan(
+        "mxfp4",
+        input_dtype=torch.bfloat16,
+        activation="swiglu",
+        routing_mode="precomputed_topk",
+        ispp=INTER,
+        internal_activation_dtype="mxfp4",
+        solution=None,
+        hidden=HIDDEN,
+        swiglu_form="generalized",
+        activation_clamped=True,
+        expert_id_repeats=False,
+        fast_math=False,
+        combine_order="rank",
+        features=frozenset(),
+    )
+
+
+@pytest.mark.parametrize("m", [1, 64, 300, 1100])
+def test_generalized_swiglu_matches_reference_and_graph(m: int) -> None:
+    w = _weights()
+    reference_w = _weights()
+    w.swiglu_arg = _SwigluArg(7.0, 1.702)
+    w.swiglu_beta = 1.0
+    plan = _generalized_plan()
+    assert plan["apply_kernel_name"] == "gluon_mxfp4_a4w4_moe_apply_gfx950"
+    moe_process_weights(plan, w)
+    x, topk_weights, topk_ids = _routes(m)
+
+    def run():
+        return moe_apply(plan, x, w, None, topk_weights=topk_weights, topk_ids=topk_ids)
+
+    def activation(gate_up):
+        return swiglu(gate_up.bfloat16(), alpha=1.702, limit=7.0, beta=1.0).bfloat16()
+
+    actual = run()
+    expected = torch_moe_experts(
+        x,
+        dequantize_mxfp4(reference_w.w13_weight, reference_w.w13_weight_scale),
+        dequantize_mxfp4(reference_w.w2_weight, reference_w.w2_weight_scale),
+        topk_ids,
+        topk_weights,
+        activation=activation,
+        w13_bias=None,
+        w2_bias=None,
+        quantize_input=fake_quantize_mxfp4_even,
+        quantize_intermediate=fake_quantize_mxfp4_even,
+        round_expert_output=torch.Tensor.bfloat16,
+        first_expert=0,
+    )
+    torch.testing.assert_close(actual.float(), expected, atol=3e-2, rtol=2e-2)
+    torch.cuda.synchronize()
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        captured = run()
+    next_x, next_weights, next_ids = _routes(m, seed=17)
+    x.copy_(next_x)
+    topk_weights.copy_(next_weights)
+    topk_ids.copy_(next_ids)
+    graph.replay()
+    torch.testing.assert_close(captured, run(), atol=0, rtol=0)
+
+
+def _check_generalized_release_resume():
+    import gc
+
+    from torch_memory_saver import TorchMemorySaver
+
+    saver = TorchMemorySaver()
+    with saver.region(tag="weights", enable_cpu_backup=True):
+        w = _weights()
+        w.swiglu_arg = _SwigluArg(7.0, 1.702)
+        w.swiglu_beta = 1.0
+        plan = _generalized_plan()
+        moe_process_weights(plan, w)
+        cases = [_routes(n, seed=n) for n in (1, 64, 1100)]
+    pointers = [p.data_ptr() for p in w.parameters()]
+    for x, routes, ids in cases:
+
+        def run():
+            return moe_apply(plan, x, w, None, topk_weights=routes, topk_ids=ids).cpu()
+
+        expected = run()
+        for _ in range(2):
+            gc.collect()
+            torch.cuda.synchronize()
+            torch.cuda.empty_cache()
+            saver.pause(tag="weights")
+            torch.cuda.empty_cache()
+            ordinary_bytes = sum(
+                segment["total_size"]
+                for segment in torch.cuda.memory_snapshot()
+                if segment["device"] == torch.cuda.current_device()
+                and tuple(segment["segment_pool_id"]) == (0, 0)
+            )
+            assert ordinary_bytes == 0, ordinary_bytes
+            saver.resume(tag="weights")
+            assert [p.data_ptr() for p in w.parameters()] == pointers
+            torch.testing.assert_close(run(), expected, atol=0, rtol=0)
+
+
+def test_generalized_swiglu_release_resume():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    saver = pytest.importorskip("torch_memory_saver")
+    source = (
+        "import sys, runpy; "
+        f"sys.path.insert(0, {str(Path(__file__).resolve().parents[4])!r}); "
+        f"runpy.run_path({__file__!r})['_check_generalized_release_resume']()"
+    )
+    with saver.configure_subprocess():
+        subprocess.run([sys.executable, "-c", source], check=True, timeout=600)

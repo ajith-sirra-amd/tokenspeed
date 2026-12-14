@@ -814,9 +814,11 @@ def _silu_and_mul(
     expert,
     E: gl.constexpr,
     HAS_SHARED: gl.constexpr,
+    SWIGLU_ALPHA: gl.constexpr,
     SWIGLU_LIMIT: gl.constexpr,
+    SWIGLU_BETA: gl.constexpr,
 ):
-    """``SiLU(gate) * up`` of FP32 accumulators, BF16-rounded.
+    """Standard or generalized SwiGLU of BF16-rounded projections.
 
     Routed experts round like the portable reference (gate, up, ``SiLU``
     and the product each to BF16); with ``HAS_SHARED`` the shared expert
@@ -831,6 +833,11 @@ def _silu_and_mul(
     if SWIGLU_LIMIT > 0.0:
         gate = gl.minimum(gate, SWIGLU_LIMIT)
         up = gl.clamp(up, -SWIGLU_LIMIT, SWIGLU_LIMIT)
+    if SWIGLU_ALPHA != 1.0 or SWIGLU_BETA != 0.0:
+        # Generalized SwiGLU uses FP32 until the activation output, matching
+        # the model's eager activation on BF16 projection outputs.
+        act = gate * (1.0 / (1.0 + gl.exp(-SWIGLU_ALPHA * gate))) * (up + SWIGLU_BETA)
+        return act.to(gl.bfloat16).to(gl.float32)
     silu = (gate / (1.0 + gl.exp(-gate))).to(gl.bfloat16).to(gl.float32)
     act = (silu * up).to(gl.bfloat16).to(gl.float32)
     if HAS_SHARED:
@@ -886,7 +893,9 @@ def gluon_mxfp4_a4w4_moe_apply_stage1_gfx950(
     WEIGHT_CACHE: gl.constexpr,
     CHUNK_BLOCKS: gl.constexpr,
     NUM_SORT_BLOCKS: gl.constexpr,
+    SWIGLU_ALPHA: gl.constexpr,
     SWIGLU_LIMIT: gl.constexpr,
+    SWIGLU_BETA: gl.constexpr,
 ):
     """Gate/up GEMM + SiLU-and-mul + MXFP4 requant for one route block.
 
@@ -1075,7 +1084,9 @@ def gluon_mxfp4_a4w4_moe_apply_stage1_gfx950(
         if kt % 2 == 1:
             bufs_s = bufs_s[1:]
 
-    act = _silu_and_mul(gate, up, expert, E, HAS_SHARED, SWIGLU_LIMIT)
+    act = _silu_and_mul(
+        gate, up, expert, E, HAS_SHARED, SWIGLU_ALPHA, SWIGLU_LIMIT, SWIGLU_BETA
+    )
     act = gl.convert_layout(
         act, scaled_downcast_layout(BLOCK_M, BLOCK_N, gl.num_warps())
     )
@@ -1851,7 +1862,9 @@ def _decode_stage1_tile(
     BLOCK_N: gl.constexpr,
     WARPS_N: gl.constexpr,
     HAS_SHARED: gl.constexpr,
+    SWIGLU_ALPHA: gl.constexpr,
     SWIGLU_LIMIT: gl.constexpr,
+    SWIGLU_BETA: gl.constexpr,
 ):
     """Gate/up GEMM, SiLU-and-mul and MXFP4 requant of one 16-route tile.
 
@@ -1872,7 +1885,9 @@ def _decode_stage1_tile(
         a1 = stage.slice(kt % 2 * 128 + 64, 64, 1).load(dot_a)
         gate, up = _stage1_step(gate, up, a0, a1, words[kt // 2], w_bufs[kt], kt)
 
-    act = _silu_and_mul(gate, up, expert, E, HAS_SHARED, SWIGLU_LIMIT)
+    act = _silu_and_mul(
+        gate, up, expert, E, HAS_SHARED, SWIGLU_ALPHA, SWIGLU_LIMIT, SWIGLU_BETA
+    )
     act = gl.convert_layout(act, scaled_downcast_layout(16, BLOCK_N, gl.num_warps()))
     packed, scale = _mxfp4_quantize_tile_impl(act)
     _store_mxfp4_tile(
@@ -1910,7 +1925,9 @@ def gluon_mxfp4_a4w4_moe_apply_decode_stage1_gfx950(
     BLOCK_N: gl.constexpr,
     WARPS_N: gl.constexpr,
     HAS_SHARED: gl.constexpr,
+    SWIGLU_ALPHA: gl.constexpr,
     SWIGLU_LIMIT: gl.constexpr,
+    SWIGLU_BETA: gl.constexpr,
 ):
     """Gate/up GEMM + SiLU-and-mul + MXFP4 requant for one route group.
 
@@ -1997,7 +2014,9 @@ def gluon_mxfp4_a4w4_moe_apply_decode_stage1_gfx950(
         BLOCK_N,
         WARPS_N,
         HAS_SHARED,
+        SWIGLU_ALPHA,
         SWIGLU_LIMIT,
+        SWIGLU_BETA,
     )
     for tile in range(1, gl.cdiv(count, 16)):
         tok_a, tok_s = _decode_stage1_tokens(
@@ -2028,7 +2047,9 @@ def gluon_mxfp4_a4w4_moe_apply_decode_stage1_gfx950(
             BLOCK_N,
             WARPS_N,
             HAS_SHARED,
+            SWIGLU_ALPHA,
             SWIGLU_LIMIT,
+            SWIGLU_BETA,
         )
 
 
@@ -2815,11 +2836,13 @@ def launch_gluon_mxfp4_a4w4_moe_apply_gfx950(
     topk_ids: torch.Tensor,
     do_finalize: bool,
     *,
+    swiglu_alpha: float,
     swiglu_limit: float,
+    swiglu_beta: float,
     shared: tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor] | None,
     prepared: A4W4PreparedRouting | None,
 ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor, None]:
-    """Run the dynamic-MXFP4 A4W4 SiLU MoE on N16-bank weights.
+    """Run dynamic-MXFP4 A4W4 SwiGLU experts on N16-bank weights.
 
     Args:
         x: BF16 tokens ``[M, H]`` with unit stride along ``H``.
@@ -2830,9 +2853,12 @@ def launch_gluon_mxfp4_a4w4_moe_apply_gfx950(
         topk_ids: Expert ids ``[M, top_k]``; ids outside ``[0, E)`` add zero.
         do_finalize: Combine the routes into the token rows; otherwise
             return them for the caller's finalize.
+        swiglu_alpha: Model-constant sigmoid slope; 1 for standard SiLU.
+        swiglu_beta: Model-constant additive up offset; 0 for standard SiLU.
         swiglu_limit: The model's SwiGLU clamp: ``gate`` is capped at the
             limit and ``up`` clamped to ``[-limit, limit]`` before
-            ``SiLU(gate) * up``. 0 runs the unclamped activation. Compiled
+            ``gate * sigmoid(alpha * gate) * (up + beta)``.
+            0 runs the unclamped activation. Compiled
             into the gate/up stages, so it must not vary between calls of
             one model.
         shared: A shared expert ``(w13, w13_scale, w2, w2_scale)`` every
@@ -2923,7 +2949,9 @@ def launch_gluon_mxfp4_a4w4_moe_apply_gfx950(
             shared_weights[0],
             shared_weights[1],
             shape,
+            swiglu_alpha,
             swiglu_limit,
+            swiglu_beta,
         )
     else:
         if routing is None:
@@ -2955,7 +2983,9 @@ def launch_gluon_mxfp4_a4w4_moe_apply_gfx950(
             shared_weights[0],
             shared_weights[1],
             shape,
+            swiglu_alpha,
             swiglu_limit,
+            swiglu_beta,
         )
     stage2_weights = (w2, w2_scale, shared_weights[2], shared_weights[3])
     if not do_finalize:
@@ -3093,7 +3123,9 @@ def _run_decode_stage1(
     shared_w13: torch.Tensor,
     shared_s13: torch.Tensor,
     shape: _MoEShape,
+    swiglu_alpha: float,
     swiglu_limit: float,
+    swiglu_beta: float,
 ) -> _DecodeStage1Output:
     """The decode stage 1 over grouped routes."""
     num_tokens, hidden = shape.num_tokens, shape.hidden
@@ -3133,7 +3165,9 @@ def _run_decode_stage1(
             BLOCK_N=cfg.s1_block_n,
             WARPS_N=cfg.s1_warps_n,
             HAS_SHARED=shape.has_shared,
+            SWIGLU_ALPHA=float(swiglu_alpha),
             SWIGLU_LIMIT=float(swiglu_limit),
+            SWIGLU_BETA=float(swiglu_beta),
             num_warps=cfg.s1_warps_n,
         )
     else:
@@ -3172,7 +3206,9 @@ def _run_decode_stage1(
             WEIGHT_CACHE=".cg",
             CHUNK_BLOCKS=0,
             NUM_SORT_BLOCKS=64 * 4,
+            SWIGLU_ALPHA=float(swiglu_alpha),
             SWIGLU_LIMIT=float(swiglu_limit),
+            SWIGLU_BETA=float(swiglu_beta),
             num_warps=cfg.s1_warps_n,
         )
     return _DecodeStage1Output(
@@ -3192,7 +3228,9 @@ def _run_block_stage1(
     shared_w13: torch.Tensor,
     shared_s13: torch.Tensor,
     shape: _MoEShape,
+    swiglu_alpha: float,
     swiglu_limit: float,
+    swiglu_beta: float,
 ) -> _BlockStage1Output:
     """The block-tiled stage 1 over sorted routes."""
     num_tokens, hidden = shape.num_tokens, shape.hidden
@@ -3254,7 +3292,9 @@ def _run_block_stage1(
         CHUNK_BLOCKS=chunk_blocks,
         # Power-of-two block bounds share compilations.
         NUM_SORT_BLOCKS=max(64 * 4, triton.next_power_of_2(num_blocks)),
+        SWIGLU_ALPHA=float(swiglu_alpha),
         SWIGLU_LIMIT=float(swiglu_limit),
+        SWIGLU_BETA=float(swiglu_beta),
         num_warps=cfg.s1_warps_m * cfg.s1_warps_n,
     )
     return _BlockStage1Output(

@@ -245,7 +245,9 @@ def test_prepared_routing_replaces_the_experts_prep_launch(m: int) -> None:
             weights,
             ids,
             True,
+            swiglu_alpha=1.0,
             swiglu_limit=0.0,
+            swiglu_beta=0.0,
             shared=None,
             prepared=routing,
         )

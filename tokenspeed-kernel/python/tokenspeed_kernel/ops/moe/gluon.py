@@ -3148,7 +3148,7 @@ if platform.is_amd:
         traits={
             "weight_dtype": frozenset({"mxfp4"}),
             "activation": frozenset({"silu", "swiglu"}),
-            "swiglu_form": frozenset({"standard"}),
+            "swiglu_form": frozenset({"standard", "generalized"}),
             # The gate/up stages apply the SwiGLU clamp of clamped layers.
             "activation_clamped": frozenset({False, True}),
             "routing_mode": frozenset({"precomputed_topk"}),
@@ -3186,6 +3186,8 @@ if platform.is_amd:
         intermediate are quantized per 32 values like the portable Triton
         path, so results match it up to FP32 accumulation order. A layer
         with a SwiGLU limit (``w.swiglu_arg.limit``) runs the clamped SwiGLU.
+        Generalized SwiGLU also uses the layer's alpha and beta, with one
+        BF16 rounding after the FP32 activation of BF16 projections.
 
         Args:
             plan: MoE plan from ``moe_plan``.
@@ -3215,14 +3217,7 @@ if platform.is_amd:
         del enable_pdl
         if topk_weights is None or topk_ids is None:
             raise ValueError("gfx950 A4W4 Gluon MoE requires precomputed top-k")
-        # The kernels compute SiLU(gate) * up, clamped when the limit is
-        # positive: alpha 1, beta 0, limit 0 for no clamp.
         swiglu_alpha, swiglu_limit, swiglu_beta = _swiglu_args(w)
-        if swiglu_alpha != 1.0 or swiglu_beta != 0.0:
-            raise ValueError(
-                "gfx950 A4W4 Gluon MoE supports only standard SiLU with an "
-                "optional clamp"
-            )
         return launch_gluon_mxfp4_a4w4_moe_apply_gfx950(
             # Quantization reads rows by stride; only the inner stride must be 1.
             x if x.stride(1) == 1 else x.contiguous(),
@@ -3233,7 +3228,9 @@ if platform.is_amd:
             topk_weights,
             topk_ids,
             do_finalize,
+            swiglu_alpha=swiglu_alpha,
             swiglu_limit=swiglu_limit,
+            swiglu_beta=swiglu_beta,
             shared=_a4w4_shared_expert(w),
             prepared=_a4w4_prepared(routing_prepared),
         )

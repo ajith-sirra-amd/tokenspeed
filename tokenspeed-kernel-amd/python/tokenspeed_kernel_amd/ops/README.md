@@ -3827,6 +3827,12 @@ TP4 outputs.
 - A clamped SwiGLU (GLM-5.3-Flash, limit 10) caps the gate at the limit and
   clamps up to `[-limit, limit]` before SiLU. The limit is compiled into the
   gate/up kernels per model; 0 means no clamp.
+- Generalized SwiGLU uses `gate * sigmoid(alpha * gate) * (up + beta)`
+  after the same BF16 projection rounding and clamps. It rounds the FP32
+  activation once to BF16 before MXFP4 requantization. Alpha, beta and limit
+  are explicit model constants; MiniMax uses 1.702, 1 and 7 respectively.
+  Standard SiLU retains its existing intermediate BF16 rounding. The same
+  generalized activation applies to a fused shared expert.
 - The launch returns the combined `[M, H]` output or, with
   `do_finalize=False`, the BF16 per-route rows `[M * top_k, H]` in token order
   (zero for dropped routes) with their FP32 weights. The kernel declares

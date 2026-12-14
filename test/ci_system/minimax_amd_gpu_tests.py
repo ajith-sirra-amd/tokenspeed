@@ -434,6 +434,8 @@ def main() -> None:
                 "nvfp4-index",
                 [
                     "ops/test_msa_nvfp4_index.py",
+                    "amd/gfx950/ops/moe/test_gluon_mxfp4_a4w4_gfx950.py",
+                    "amd/gfx950/ops/moe/test_gluon_router_sigmoid_topk_gfx950.py",
                     str(ROOT / "ops/attention/test_qsa_sparse_attention_fp4.py")
                     + "::test_fp4_single_slot_attention_returns_the_decoded_value_bytes",
                     str(ROOT / "ops/attention/test_qsa_sparse_attention_fp4.py")
