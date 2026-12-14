@@ -279,3 +279,16 @@ metrics and independently check that draft/verify work occurred and that the
 saved acceptance counts agree with the counters. Do not enable synthetic
 acceptance for accuracy. Measure throughput only after these checks pass;
 fixed-length results remain separate from agentic replay.
+
+## Native Quark MXFP4 serving experiment
+
+Select `moe_backend=gluon` and the Quark MXFP4 model directory for native FP4
+experts. The MXFP8 checkpoint continues to use `moe_backend=aiter_mxfp8`.
+DSpark explicitly keeps its own MXFP8 backend. Both use the existing server
+harness and graph settings. Kernel registry selection logs are enabled so that
+actual expert selection can be checked in the saved server log.
+
+Checkpoint verification includes single-file DSpark weights; a draft config
+alone is insufficient. Start with a TP4 smoke run with real acceptance before
+full GSM8K and matched 8K/1K throughput. A successful smoke run verifies a few
+responses, not full model accuracy or a throughput improvement.

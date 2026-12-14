@@ -434,7 +434,6 @@ def main() -> None:
                 "nvfp4-index",
                 [
                     "ops/test_msa_nvfp4_index.py",
-                    str(Path("test/runtime/test_mxfp4_config.py").resolve()),
                     str(ROOT / "amd/gfx950/ops/moe/test_gluon_mxfp4_a4w4_gfx950.py"),
                     str(
                         ROOT
@@ -447,6 +446,10 @@ def main() -> None:
                     str(ROOT / "ops/attention/test_qsa_sparse_attention_fp4.py")
                     + "::test_fp4_sparse_attention_matches_reference[separate-12-1-600]",
                 ],
+            ),
+            (
+                "quark-loader",
+                [str(Path("test/runtime/test_mxfp4_config.py").resolve())],
             ),
             (
                 "nvfp4-cache-layout",
@@ -519,6 +522,8 @@ def main() -> None:
                     sys.executable,
                     "-m",
                     "test.ci_system.minimax_amd_smoke",
+                    "--moe-backend",
+                    os.environ["MINIMAX_MOE_BACKEND"],
                     "--index-cache-dtype",
                     os.environ["MINIMAX_INDEX_CACHE_DTYPE"],
                     "--decoding",

@@ -188,7 +188,10 @@ def run_smoke(
     tp: int,
     host_cache_io: str,
     index_cache_dtype: str,
+    moe_backend: str,
 ) -> None:
+    if moe_backend not in ("aiter_mxfp8", "gluon"):
+        raise ValueError(f"Unsupported MoE backend: {moe_backend}")
     if index_cache_dtype not in ("bfloat16", "nvfp4"):
         raise ValueError(f"Unsupported index cache dtype: {index_cache_dtype}")
     if decoding == "dspark_sa" and validation not in (
@@ -242,7 +245,8 @@ def run_smoke(
         "--attention-backend",
         attention_backend(),
         "--moe-backend",
-        "aiter_mxfp8",
+        moe_backend,
+        *(["--draft-moe-backend", "aiter_mxfp8"] if decoding != "target" else []),
         "--max-model-len",
         str(context_limit),
         "--max-total-tokens",
@@ -305,6 +309,7 @@ def run_smoke(
     base = "http://127.0.0.1:8080"
     with (output / "server.log").open("w") as log:
         environment = dict(os.environ)
+        environment["TOKENSPEED_KERNEL_VERBOSE"] = "1"
         if validation == "agentic_paths":
             environment["TOKENSPEED_CACHE_EVENT_LOG"] = "1"
             environment["TOKENSPEED_CACHE_EVENT_INSTANCE"] = f"minimax-{host_cache_io}"
@@ -326,6 +331,7 @@ def run_smoke(
                 {
                     name: environment.get(name)
                     for name in (
+                        "TOKENSPEED_KERNEL_VERBOSE",
                         "TOKENSPEED_JIT_COMPILE_CHECK",
                         "TOKENSPEED_DATA_PLANE_SYNC_DEBUG",
                         "AITER_FLYDSL_FORCE_REDUCE",
@@ -538,6 +544,9 @@ def run_smoke(
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
+        "--moe-backend", choices=("aiter_mxfp8", "gluon"), required=True
+    )
+    parser.add_argument(
         "--index-cache-dtype", choices=("bfloat16", "nvfp4"), required=True
     )
     parser.add_argument(
@@ -588,6 +597,7 @@ def main() -> None:
         tp=args.tensor_parallel_size,
         host_cache_io=args.host_cache_io,
         index_cache_dtype=args.index_cache_dtype,
+        moe_backend=args.moe_backend,
     )
 
 

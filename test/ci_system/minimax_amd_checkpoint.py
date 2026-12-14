@@ -47,6 +47,12 @@ def verify_snapshot(snapshot: Path, *, expected_revision: str | None) -> dict:
     if not indices:
         raise ValueError("No weight indices found in snapshot")
     shards = set()
+    for component in (snapshot, snapshot / "dspark"):
+        if not list(component.glob("*.safetensors.index.json")):
+            shard = component / "model.safetensors"
+            if not shard.is_file() or shard.stat().st_size == 0:
+                raise ValueError(f"Missing or empty unindexed weight shard: {shard}")
+            shards.add(shard)
     for index in indices:
         for name in json.loads(index.read_text())["weight_map"].values():
             shard = index.parent / name

@@ -56,6 +56,21 @@ class CheckpointReadinessTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Missing or empty"):
                 verify_snapshot(snapshot, expected_revision=REVISION)
 
+    def test_draft_config_without_any_weights_rejected(self):
+        with tempfile.TemporaryDirectory() as root:
+            snapshot = self.make_snapshot(Path(root))
+            (snapshot / "dspark/model.safetensors.index.json").unlink()
+            (snapshot / "dspark/model.safetensors").unlink()
+            with self.assertRaisesRegex(ValueError, "Missing or empty unindexed"):
+                verify_snapshot(snapshot, expected_revision=REVISION)
+
+    def test_single_file_draft_weights_counted(self):
+        with tempfile.TemporaryDirectory() as root:
+            snapshot = self.make_snapshot(Path(root))
+            (snapshot / "dspark/model.safetensors.index.json").unlink()
+            result = verify_snapshot(snapshot, expected_revision=REVISION)
+        self.assertEqual(result["shards"], 2)
+
     def test_empty_target_shard_rejected(self):
         with tempfile.TemporaryDirectory() as root:
             snapshot = self.make_snapshot(Path(root))
