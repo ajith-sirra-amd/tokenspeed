@@ -29,11 +29,11 @@ from pathlib import Path
 MODULES = {
     "tokenspeed_kernel.ops.moe._gluon.mxfp8": (
         "tokenspeed-kernel/python/tokenspeed_kernel/ops/moe/_gluon/mxfp8.py",
-        "/candidate/kernel/tokenspeed_kernel/ops/moe/_gluon/mxfp8.py",
+        "/workspace/tokenspeed-kernel/python/tokenspeed_kernel/ops/moe/_gluon/mxfp8.py",
     ),
     "tokenspeed_kernel_amd.ops.gfx950.moe.mxfp8": (
         "tokenspeed-kernel-amd/python/tokenspeed_kernel_amd/ops/gfx950/moe/mxfp8.py",
-        "/candidate/amd/tokenspeed_kernel_amd/ops/gfx950/moe/mxfp8.py",
+        "/workspace/tokenspeed-kernel-amd/python/tokenspeed_kernel_amd/ops/gfx950/moe/mxfp8.py",
     ),
 }
 

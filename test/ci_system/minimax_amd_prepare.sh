@@ -57,12 +57,15 @@ python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 8000)); s.c
 cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
+# Mount at the image source paths too: kernel conftest prepends its sibling
+# python directory ahead of PYTHONPATH. Both pytest and serving must see the
+# same candidate sources, even after that path adjustment.
 docker run --rm --network host --name "$container" --device /dev/kfd --device /dev/dri \
     --shm-size 16g \
-    --mount "type=bind,src=$GITHUB_WORKSPACE/tokenspeed-kernel/python,dst=/candidate/kernel,readonly" \
-    --mount "type=bind,src=$GITHUB_WORKSPACE/tokenspeed-kernel-amd/python,dst=/candidate/amd,readonly" \
+    --mount "type=bind,src=$GITHUB_WORKSPACE/tokenspeed-kernel/python,dst=/workspace/tokenspeed-kernel/python,readonly" \
+    --mount "type=bind,src=$GITHUB_WORKSPACE/tokenspeed-kernel-amd/python,dst=/workspace/tokenspeed-kernel-amd/python,readonly" \
     --mount "type=bind,src=$GITHUB_WORKSPACE/tokenspeed-kernel/test,dst=/workspace/tokenspeed-kernel/test,readonly" \
-    -e PYTHONPATH=/candidate/kernel:/candidate/amd \
+    -e PYTHONPATH=/workspace/tokenspeed-kernel/python:/workspace/tokenspeed-kernel-amd/python \
     --mount "type=bind,src=$result_dir,dst=/results" \
     --mount "type=bind,src=$GITHUB_WORKSPACE/test/ci,dst=/workspace/test/ci,readonly" \
     --mount "type=bind,src=$GITHUB_WORKSPACE/test/ci_system,dst=/workspace/test/ci_system,readonly" \
