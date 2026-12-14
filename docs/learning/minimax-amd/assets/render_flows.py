@@ -25,6 +25,7 @@ Pipeline card heights come from wrapped text measurements. Every card checks
 that its label fits before drawing.
 These are teaching sequences, not measured GPU timelines.
 Still diagrams use a compact 480-pixel width; animations retain 640 pixels.
+Cards have generous padding and grow vertically with their wrapped labels.
 """
 
 from pathlib import Path
@@ -34,6 +35,8 @@ from PIL import Image, ImageDraw, ImageFont
 OUT = Path(__file__).resolve().parent
 FONTS = Path("/usr/share/fonts/truetype/dejavu")
 WIDTH = 640
+CARD_WIDTH = 520
+CARD_PADDING = 24
 BG = "#f5f8fc"
 INK = "#172b45"
 BLUE = "#145cc5"
@@ -74,7 +77,7 @@ def label(draw, text, x, y, width, size=28, color=INK, bold=False):
 
 
 def card_height(text, width):
-    return len(wrap(text, font(28), width - 32)) * 38 + 26
+    return len(wrap(text, font(28), width - 2 * CARD_PADDING)) * 38 + 2 * CARD_PADDING
 
 
 def card(draw, text, box, active):
@@ -88,7 +91,14 @@ def card(draw, text, box, active):
         outline=BLUE if active else LINE,
         width=3,
     )
-    label(draw, text, x + 16, y + 15, width - 32, color="white" if active else INK)
+    label(
+        draw,
+        text,
+        x + CARD_PADDING,
+        y + CARD_PADDING,
+        width - 2 * CARD_PADDING,
+        color="white" if active else INK,
+    )
 
 
 def arrow(draw, points, color=LINE):
@@ -127,8 +137,8 @@ def pipeline(name, title, texts, order, kind):
     boxes = []
     y = 150
     for text in texts:
-        height = card_height(text, 480)
-        boxes.append((80, y, 480, height))
+        height = card_height(text, CARD_WIDTH)
+        boxes.append(((WIDTH - CARD_WIDTH) // 2, y, CARD_WIDTH, height))
         y += height + 40
 
     def render(active):
@@ -151,7 +161,7 @@ def pipeline(name, title, texts, order, kind):
             for a, b, side, variable in [(0, 2, 32, "x"), (2, 4, 608, "h")]:
                 start = boxes[a][1] + boxes[a][3] / 2
                 end = boxes[b][1] + boxes[b][3] / 2
-                edge = 80 if side < 320 else 560
+                edge = boxes[a][0] if side < 320 else boxes[a][0] + boxes[a][2]
                 arrow(draw, [(edge, start), (side, start), (side, end), (edge, end)])
                 draw.rectangle(
                     (
@@ -167,12 +177,20 @@ def pipeline(name, title, texts, order, kind):
             sample_y = boxes[2][1] + boxes[2][3] / 2
             decode_y = boxes[3][1] + boxes[3][3] / 2
             finish_y = boxes[4][1] + boxes[4][3] / 2
+            left = boxes[2][0]
+            right = left + boxes[2][2]
             arrow(
-                draw, [(80, decode_y), (36, decode_y), (36, sample_y), (80, sample_y)]
+                draw,
+                [(left, decode_y), (32, decode_y), (32, sample_y), (left, sample_y)],
             )
             arrow(
                 draw,
-                [(560, sample_y), (604, sample_y), (604, finish_y), (560, finish_y)],
+                [
+                    (right, sample_y),
+                    (608, sample_y),
+                    (608, finish_y),
+                    (right, finish_y),
+                ],
             )
         return image
 
@@ -188,18 +206,31 @@ def experts():
         "Compute 4 + 1 outputs",
         "Mix routed + shared outputs",
     ]
+    input_text = "Input: 6144 numbers"
+    router_text = "Router: score → select"
+    shared_text = "+ 1 shared expert (always)"
+    left = (WIDTH - CARD_WIDTH) // 2
+    input_box = (left, 138, CARD_WIDTH, card_height(input_text, CARD_WIDTH))
+    router_y = input_box[1] + input_box[3] + 40
+    router_box = (left, router_y, CARD_WIDTH, card_height(router_text, CARD_WIDTH))
+    grid_title_y = router_y + router_box[3] + 32
+    grid_y = grid_title_y + 58
+    grid_caption_y = grid_y + 8 * 30 + 16
+    shared_y = grid_caption_y + 56
+    shared_box = (40, shared_y, 560, card_height(shared_text, 560))
+    result_y = shared_y + shared_box[3] + 30
 
     def render(stage):
-        image = Image.new("RGB", (640, 864), BG)
+        image = Image.new("RGB", (WIDTH, result_y + 60), BG)
         draw = ImageDraw.Draw(image)
         label(draw, "One MoE block", 20, 20, 600, size=32, bold=True)
         label(draw, titles[stage], 20, 78, 600)
-        card(draw, "Input: 6144 numbers", (80, 138, 480, 68), stage == 0)
-        card(draw, "Router: score → select", (80, 244, 480, 68), stage in (1, 2))
-        arrow(draw, [(320, 206), (320, 240)])
-        label(draw, "128 routed experts", 20, 340, 600, bold=True)
+        card(draw, input_text, input_box, stage == 0)
+        card(draw, router_text, router_box, stage in (1, 2))
+        arrow(draw, [(320, input_box[1] + input_box[3]), (320, router_y - 4)])
+        label(draw, "128 routed experts", 20, grid_title_y, 600, bold=True)
         for i in range(128):
-            x, y = 83 + (i % 16) * 30, 398 + (i // 16) * 30
+            x, y = 83 + (i % 16) * 30, grid_y + (i // 16) * 30
             chosen = stage >= 2 and i in selected
             draw.rounded_rectangle(
                 (x, y, x + 24, y + 24),
@@ -207,13 +238,13 @@ def experts():
                 fill=BLUE if chosen else "#d4deeb",
                 outline=BLUE if chosen else LINE,
             )
-        label(draw, "Each square = one expert", 20, 654, 600)
-        card(draw, "+ 1 shared expert (always)", (40, 710, 560, 68), stage >= 3)
+        label(draw, "Each square = one expert", 20, grid_caption_y, 600)
+        card(draw, shared_text, shared_box, stage >= 3)
         label(
             draw,
             "Weighted routed sum + shared",
             20,
-            804,
+            result_y,
             600,
             color=GREEN if stage == 4 else INK,
         )

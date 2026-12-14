@@ -43,18 +43,19 @@ work. TS moves coordination away from the GPU-issuing thread and reduces
 overhead where the execution contract permits it.
 
 ```mermaid
+%%{init: {"flowchart": {"htmlLabels": false, "padding": 28, "nodeSpacing": 40, "rankSpacing": 50}, "themeVariables": {"fontSize": "18px"}}}%%
 flowchart TD
-    A[Client] --> B[SMG gateway]
-    B --> C[Direct ZMQ lane]
-    C --> D[Rust control loop]
-    D <--> E[C++ scheduler and cache ownership]
-    D --> F[Queued execution plan]
-    F --> G[Python forward thread]
-    G --> H[DeviceHandle and ModelExecutor]
-    H --> I[Model and kernel registry]
-    I --> J[GPU work and completion]
+    A["Client"] --> B["SMG gateway"]
+    B --> C["Direct ZMQ lane"]
+    C --> D["Rust control loop"]
+    D <--> E["C++ scheduler<br/>and cache ownership"]
+    D --> F["Queued execution plan"]
+    F --> G["Python forward thread"]
+    G --> H["DeviceHandle<br/>and ModelExecutor"]
+    H --> I["Model and<br/>kernel registry"]
+    I --> J["GPU work<br/>and completion"]
     J --> D
-    D --> K[Committed tokens]
+    D --> K["Committed tokens"]
     K --> B
 ```
 
@@ -102,19 +103,20 @@ plan is more than a list of token IDs: it can carry cache operations, admissions
 restores, aborts, and dependency information.
 
 ```mermaid
+%%{init: {"sequence": {"width": 180, "height": 76, "actorMargin": 70, "messageMargin": 48, "boxMargin": 16, "wrap": true, "wrapPadding": 20, "actorFontSize": 18, "messageFontSize": 17}}}%%
 sequenceDiagram
     participant C as Control thread
     participant S as Scheduler
     participant F as Forward thread
     participant G as GPU
-    C->>S: Requests and completed-operation feedback
+    C->>S: Requests and completed<br/>operation feedback
     S-->>C: Execution plan
     C->>F: Submit plan
-    F->>G: Ordered copies and model work
-    C->>C: Receive and coordinate eligible next work
+    F->>G: Ordered copies<br/>and model work
+    C->>C: Receive and coordinate<br/>eligible next work
     G-->>F: Completion and result
     F-->>C: Result ready
-    C->>S: Commit result and ownership changes
+    C->>S: Commit result<br/>and ownership changes
 ```
 
 **In-flight depth** allows work to overlap. Correctness must not depend on

@@ -46,19 +46,20 @@ sends the answer back a little at a time.
 | Output processor | Convert results into client-visible output | GPU completion and client receipt are different times. |
 
 ```mermaid
+%%{init: {"flowchart": {"htmlLabels": false, "padding": 28, "nodeSpacing": 40, "rankSpacing": 50}, "themeVariables": {"fontSize": "18px"}}}%%
 flowchart TD
-    A[HTTP request] --> B[Validate and tokenize]
-    B --> C[AsyncLLM and engine client]
-    C --> D[EngineCore]
-    D --> E[Scheduler and KV manager]
-    E --> F[Executor and GPU workers]
-    F --> G[GPU model runner]
-    G --> H[Model layers and kernels]
-    H --> I[Sample or verify tokens]
-    I --> J[Update request and cache state]
+    A["HTTP request"] --> B["Validate and tokenize"]
+    B --> C["AsyncLLM<br/>and engine client"]
+    C --> D["EngineCore"]
+    D --> E["Scheduler<br/>and KV manager"]
+    E --> F["Executor<br/>and GPU workers"]
+    F --> G["GPU model runner"]
+    G --> H["Model layers<br/>and kernels"]
+    H --> I["Sample or<br/>verify tokens"]
+    I --> J["Update request<br/>and cache state"]
     J --> E
-    J --> K[Detokenize and stream]
-    K --> L[Client]
+    J --> K["Detokenize and stream"]
+    K --> L["Client"]
 ```
 
 Arrows show ownership and dependencies. They do not imply one Python function,
@@ -136,20 +137,21 @@ the [input processor][input] prepares engine-compatible inputs. The
 [engine client][client] crosses the engine-process boundary when configured.
 
 ```mermaid
+%%{init: {"sequence": {"width": 180, "height": 76, "actorMargin": 70, "messageMargin": 48, "boxMargin": 16, "wrap": true, "wrapPadding": 20, "actorFontSize": 18, "messageFontSize": 17}}}%%
 sequenceDiagram
     participant U as Client
-    participant A as API and AsyncLLM
+    participant A as API and<br/>AsyncLLM
     participant E as EngineCore
     participant W as GPU workers
-    U->>A: Messages and sampling settings
+    U->>A: Messages and<br/>sampling settings
     A->>E: Prepared request
     loop Until finished or aborted
         E->>W: Scheduled token work
-        W-->>E: Model and sampling results
+        W-->>E: Model and<br/>sampling results
         E-->>A: Committed output tokens
         A-->>U: Streamed text chunks
     end
-    E->>E: Release request-owned resources
+    E->>E: Release request-owned<br/>resources
 ```
 
 **Trace these fields:** request ID, prompt token IDs, computed-token count,

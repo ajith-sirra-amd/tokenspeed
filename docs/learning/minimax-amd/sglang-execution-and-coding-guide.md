@@ -28,18 +28,19 @@ and selects the next batch. The model worker/runner prepares and executes the
 GPU work. Output handling and detokenization turn token IDs into client text.
 
 ```mermaid
+%%{init: {"flowchart": {"htmlLabels": false, "padding": 28, "nodeSpacing": 40, "rankSpacing": 50}, "themeVariables": {"fontSize": "18px"}}}%%
 flowchart TD
-    A[Client] --> B[HTTP and API handling]
-    B --> C[TokenizerManager]
-    C --> D[Scheduler]
-    D <--> E[Prefix cache and memory pools]
-    D --> F[ScheduleBatch]
-    F --> G[TP worker and ForwardBatch]
-    G --> H[ModelRunner]
-    H --> I[Model and selected kernels]
-    I --> J[Sampling and batch results]
+    A["Client"] --> B["HTTP and API handling"]
+    B --> C["TokenizerManager"]
+    C --> D["Scheduler"]
+    D <--> E["Prefix cache<br/>and memory pools"]
+    D --> F["ScheduleBatch"]
+    F --> G["TP worker<br/>and ForwardBatch"]
+    G --> H["ModelRunner"]
+    H --> I["Model and<br/>selected kernels"]
+    I --> J["Sampling<br/>and batch results"]
     J --> D
-    D --> K[Output and detokenization]
+    D --> K["Output<br/>and detokenization"]
     K --> C
     C --> A
 ```
@@ -122,13 +123,14 @@ consume a genuinely unknown next token without the mechanism needed to resolve
 that dependency.
 
 ```mermaid
+%%{init: {"sequence": {"width": 180, "height": 76, "actorMargin": 70, "messageMargin": 48, "boxMargin": 16, "wrap": true, "wrapPadding": 20, "actorFontSize": 18, "messageFontSize": 17}}}%%
 sequenceDiagram
     participant S as Scheduler CPU
     participant G as GPU execution
     S->>G: Submit batch A
-    S->>S: Receive and prepare eligible next work
+    S->>S: Receive and prepare<br/>eligible next work
     G-->>S: Result A becomes ready
-    S->>S: Apply required dependency and state updates
+    S->>S: Apply required dependency<br/>and state updates
     S->>G: Submit next eligible batch
 ```
 
