@@ -5105,3 +5105,7 @@ Token counts remain runtime values. Expert and route offsets are widened
 before multiplication. Invalid routes produce zero, and duplicate experts
 keep independent slots. The caller owns all intermediates; these kernels
 retain no persistent allocation or external-library state.
+
+The MXFP8 expert tile experiment compares 16-row native scaled MFMAs with
+the original 32-row tile. It keeps the weight format, activation, FP32 route
+combination, and caller-owned tensor lifetimes unchanged.

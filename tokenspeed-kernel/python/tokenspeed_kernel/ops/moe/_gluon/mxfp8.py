@@ -164,7 +164,7 @@ def gluon_mxfp8_precomputed_moe_apply_gfx950(
     ids = topk_ids.to(torch.int32).contiguous()
     routes = topk_weights.to(torch.float32).contiguous()
     sorted_ids, sorted_experts, _, num_valid = moe_align_block_size_device(
-        ids, routes, experts, 32
+        ids, routes, experts, 16
     )
     xq, xs = quantize_mxfp8(x, solution="triton")
     intermediate = launch_gluon_mxfp8_precomputed_moe_apply_gfx950(
@@ -181,7 +181,7 @@ def gluon_mxfp8_precomputed_moe_apply_gfx950(
         alpha=w.swiglu_arg.alpha,
         beta=w.swiglu_beta,
         limit=w.swiglu_arg.limit,
-        block_m=32,
+        block_m=16,
     )
     iq, scales = quantize_mxfp8(intermediate, solution="triton")
     down = launch_gluon_mxfp8_precomputed_moe_apply_gfx950(
@@ -198,7 +198,7 @@ def gluon_mxfp8_precomputed_moe_apply_gfx950(
         alpha=w.swiglu_arg.alpha,
         beta=w.swiglu_beta,
         limit=w.swiglu_arg.limit,
-        block_m=32,
+        block_m=16,
     )
     return launch_gluon_mxfp8_precomputed_moe_apply_combine_gfx950(
         down, ids, routes, experts=experts

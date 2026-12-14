@@ -59,4 +59,5 @@ docker run --rm --name "$container" --user "$(id -u):$(id -g)" "${groups[@]}" \
         tokenspeed-kernel/test/ops/test_nvfp4_to_mxfp8.py \
         tokenspeed-kernel/test/amd/gfx950/ops/moe/test_gluon_minimax_mxfp8.py \
         --junitxml=/results/gluon-kernels.xml
+    python test/ci_system/minimax_gluon_tile_probe.py --output /results/gluon-tile-timings.json
 ' 2>&1 | tee "$result_dir/gluon-kernels.log"

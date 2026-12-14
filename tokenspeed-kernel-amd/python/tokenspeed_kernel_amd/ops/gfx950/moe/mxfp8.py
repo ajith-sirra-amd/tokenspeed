@@ -64,7 +64,10 @@ def gluon_mxfp8_precomputed_moe_apply_gfx950(
     if expert < 0:
         return
     mfma: gl.constexpr = gl.amd.AMDMFMALayout(
-        version=4, instr_shape=[32, 32, 64], transposed=True, warps_per_cta=[1, 4]
+        version=4,
+        instr_shape=[16, 16, 128] if BM == 16 else [32, 32, 64],
+        transposed=True,
+        warps_per_cta=[1, 4],
     )
     a_dot: gl.constexpr = gl.DotOperandLayout(0, mfma, 16)
     b_dot: gl.constexpr = gl.DotOperandLayout(1, mfma, 16)
@@ -197,6 +200,8 @@ def launch_gluon_mxfp8_precomputed_moe_apply_gfx950(
     order. Gate/up returns BF16 ``[tokens*top_k,I]``; down returns FP32 routes.
     Counts remain on-device. The caller handles zero-token batches.
     """
+    if block_m not in (16, 32):
+        raise ValueError("MXFP8 expert row tiles must be 16 or 32")
     n = weights.shape[1] // 2 if gate_up else weights.shape[1]
     # Invalid routes are absent from the sorted plan. Initialize their activation
     # rows because the common quantizer processes the whole intermediate tensor.
