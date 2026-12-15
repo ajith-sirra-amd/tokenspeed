@@ -185,6 +185,7 @@ def main() -> None:
             "agentic",
             "gemm_check",
             "gemm_tune",
+            "index_check",
         ),
         required=True,
     )
@@ -245,6 +246,56 @@ def main() -> None:
             else 1
         ),
     )
+    if args.phase == "index_check":
+        environment = dict(os.environ)
+        environment.update(
+            ROCR_VISIBLE_DEVICES=str(eligible[0]),
+            HIP_VISIBLE_DEVICES="0",
+            CUDA_VISIBLE_DEVICES="0",
+        )
+        with (args.output / "gluon-index-check.log").open("w") as log:
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    "-q",
+                    "amd/ops/attention/test_gluon_msa_nvfp4_indexer.py",
+                    "--junitxml=" + str(args.output / "gluon-index-check.xml"),
+                ],
+                cwd=ROOT,
+                env=environment,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                check=True,
+                timeout=600,
+            )
+            suites = ET.parse(args.output / "gluon-index-check.xml").getroot()
+            if (
+                sum(
+                    int(s.attrib.get("tests", 0)) - int(s.attrib.get("skipped", 0))
+                    for s in suites.iter("testsuite")
+                )
+                < 14
+            ):
+                raise RuntimeError(
+                    "The Gluon index probe requires all 14 GPU tests to execute"
+                )
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "test.ci_system.minimax_amd_gluon_index_probe",
+                    "--output",
+                    str(args.output / "gluon-index-probe.json"),
+                ],
+                env=environment,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                check=True,
+                timeout=1200,
+            )
+        return
     if args.phase in ("gemm_check", "gemm_tune"):
         mode = "check" if args.phase == "gemm_check" else "tune"
         environment = dict(os.environ)

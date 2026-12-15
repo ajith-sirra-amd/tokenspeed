@@ -1,5 +1,15 @@
 # MiniMax AMD execution diagnostics
 
+## Native NVFP4 index conversion experiment
+
+`minimax-mi355x-gluon-index-score` adds an isolated Gluon scorer for the
+20% decode hotspot in the fresh C16 trace. It replaces software E2M1
+unpacking with gfx950 native conversion and gives MFMA explicit layouts.
+The cache format, BF16 rounding and causal/forced-block rules are preserved.
+Serving dispatch is unchanged until the GPU tests and rotating-cache
+comparison pass. The `index_check` phase uses one otherwise idle GPU and
+does not load the model. It is separate from the HIP-queue serving candidate.
+
 ## HIP queue control experiment
 
 `minimax-mi355x-sa-hip-queues` differs from the SA C16 profile by explicitly

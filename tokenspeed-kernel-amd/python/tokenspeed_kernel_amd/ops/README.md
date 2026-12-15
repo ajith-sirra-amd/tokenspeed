@@ -4685,3 +4685,19 @@ Each CTA walks the stages in plan order and runs its tasks of each stage. A
 stage reads only regions that earlier stages write, so the launch cannot
 deadlock. A task issues its weight loads before it polls its
 inputs. Thus weights stream while earlier stages compute.
+
+## Experimental gfx950 NVFP4 MSA decode scoring
+
+`attention/msa/indexer.py` reads the existing 128-token NVFP4 index pages.
+Native E2M1 conversion uses unit scale; multiplication by the exact E4M3
+scale rounds once to BF16 before MFMA. This preserves the codec contract
+without changing cache storage or quantizing queries. The caller owns the
+FP32 score buffer and initializes invisible columns to negative infinity.
+Device sequence lengths determine causal visibility within a fixed grid.
+Forced initial/local blocks keep positive infinity.
+
+This experimental launcher is not selected by serving. The fork's
+`index_check` phase tests finite scales and signed values, causal/ragged
+batches, changed-input graph replay, and byte offsets beyond 2 GiB before
+comparing against the portable scorer with rotating cache addresses.
+Kernel timing is not AgentX throughput.

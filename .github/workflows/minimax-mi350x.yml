@@ -1,5 +1,5 @@
 name: MiniMax AMD validation
-run-name: MiniMax ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} | ${{ inputs.phase }} TP${{ inputs.tp }} C${{ inputs.agentic_concurrency }} | SA HIP queues
+run-name: MiniMax MI355X | Gluon index scorer | 1 GPU
 
 on:
   workflow_dispatch:
@@ -25,7 +25,7 @@ on:
         required: true
         default: prepare
         type: choice
-        options: [inventory, download, prepare, kernels, conversion, stack, experts, runtime, smoke, accuracy, benchmark, paths, profile, long_context, agentic_paths, agentic, gemm_check, gemm_tune, profiler_probe]
+        options: [inventory, download, prepare, kernels, conversion, stack, experts, runtime, smoke, accuracy, benchmark, paths, profile, long_context, agentic_paths, agentic, gemm_check, gemm_tune, index_check, profiler_probe]
       image:
         description: Image reference for validation (pulled if absent; use a digest to pin)
         required: true
