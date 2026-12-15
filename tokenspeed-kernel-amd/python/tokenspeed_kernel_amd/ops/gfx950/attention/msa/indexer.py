@@ -42,19 +42,25 @@ def _score_metadata(grid, kernel, args):
 
 
 @gluon.jit
-def _load_nvfp4_rows(base, stride_row, DIM: gl.constexpr):
-    # Eight expanded channels per lane keep each packed pair local. Preserve
-    # NVFP4's arbitrary E4M3 scale: the native conversion uses unit scale, then
-    # the exact FP32 product rounds once to BF16, as in the portable codec.
+def _load_nvfp4_packed_rows(base, stride_row, valid, DIM: gl.constexpr):
     layout: gl.constexpr = gl.BlockedLayout([1, 4], [4, 16], [4, 1], [1, 0])
     rows = gl.arange(0, 128, layout=gl.SliceLayout(1, layout)).to(gl.int64)
     pairs = gl.arange(0, DIM // 2, layout=gl.SliceLayout(0, layout))
-    packed = gl.load(base + rows[:, None] * stride_row + pairs[None, :])
-    scale = (
-        gl.load(base + rows[:, None] * stride_row + DIM // 2 + pairs[None, :] // 8)
-        .to(gl.float8e4nv, bitcast=True)
-        .to(gl.float32)
+    packed = gl.load(
+        base + rows[:, None] * stride_row + pairs[None, :], mask=valid, other=0
     )
+    scales = gl.load(
+        base + rows[:, None] * stride_row + DIM // 2 + pairs[None, :] // 8,
+        mask=valid,
+        other=0,
+    )
+    return packed, scales
+
+
+@gluon.jit
+def _decode_nvfp4_packed_rows(packed, scales, DIM: gl.constexpr):
+    # Keep the exact E4M3 scale and round the product once to BF16.
+    scale = scales.to(gl.float8e4nv, bitcast=True).to(gl.float32)
     values = gl.inline_asm_elementwise(
         "v_cvt_scalef32_pk_f32_fp4 $0, $1, 1.0",
         "=v,v",
@@ -68,6 +74,12 @@ def _load_nvfp4_rows(base, stride_row, DIM: gl.constexpr):
     return gl.join(
         (low * scale).to(gl.bfloat16), (high * scale).to(gl.bfloat16)
     ).reshape((128, DIM))
+
+
+@gluon.jit
+def _load_nvfp4_rows(base, stride_row, DIM: gl.constexpr):
+    packed, scales = _load_nvfp4_packed_rows(base, stride_row, True, DIM)
+    return _decode_nvfp4_packed_rows(packed, scales, DIM)
 
 
 @gluon.jit(launch_metadata=_score_metadata, do_not_specialize=["decode_query_len"])
@@ -94,6 +106,7 @@ def gluon_msa_nvfp4_decode_scores_gfx950(
     CHUNKS: gl.constexpr,
     INIT_BLOCKS: gl.constexpr,
     LOCAL_BLOCKS: gl.constexpr,
+    REGISTER_PREFETCH: gl.constexpr,
 ):
     request = gl.program_id(0).to(gl.int64)
     chunk = gl.program_id(1).to(gl.int64)
@@ -126,10 +139,34 @@ def gluon_msa_nvfp4_decode_scores_gfx950(
     row_blocks = gl.cdiv(visible, 128)
     key_rows = gl.arange(0, 128, layout=gl.SliceLayout(1, mma))
     table = block_table + request * stride_bt_b
+    if REGISTER_PREFETCH:
+        first_page = gl.load(table + first, mask=first < last, other=0).to(gl.int64)
+        packed, scale_codes = _load_nvfp4_packed_rows(
+            index_k_cache + first_page * stride_k_page, stride_k_pos, first < last, DIM
+        )
     for block in range(first, last):
-        page = gl.load(table + block).to(gl.int64)
-        key = _load_nvfp4_rows(index_k_cache + page * stride_k_page, stride_k_pos, DIM)
+        if REGISTER_PREFETCH:
+            key = _decode_nvfp4_packed_rows(packed, scale_codes, DIM)
+            # Issue the next compressed-page loads before this page's MFMA.
+            # Mask the last/empty chunk so no invisible table entry is read.
+            next_block = block + 1
+            next_page = gl.load(table + next_block, mask=next_block < last, other=0).to(
+                gl.int64
+            )
+        else:
+            page = gl.load(table + block).to(gl.int64)
+            key = _load_nvfp4_rows(
+                index_k_cache + page * stride_k_page, stride_k_pos, DIM
+            )
         key = gl.convert_layout(key, operand_a)
+        if REGISTER_PREFETCH:
+            # Start the page loads after the layout conversion's LDS barriers.
+            next_packed, next_scales = _load_nvfp4_packed_rows(
+                index_k_cache + next_page * stride_k_page,
+                stride_k_pos,
+                next_block < last,
+                DIM,
+            )
         dots = (
             gl.amd.cdna4.mfma(key, query, gl.zeros((128, PACKED_Q), gl.float32, mma))
             * scale
@@ -152,6 +189,8 @@ def gluon_msa_nvfp4_decode_scores_gfx950(
             block_scores,
             mask=live,
         )
+        if REGISTER_PREFETCH:
+            packed, scale_codes = next_packed, next_scales
 
 
 def launch_gluon_msa_nvfp4_decode_scores_gfx950(
@@ -166,6 +205,7 @@ def launch_gluon_msa_nvfp4_decode_scores_gfx950(
     init_blocks: int,
     local_blocks: int,
     chunks: int,
+    register_prefetch: bool,
 ) -> None:
     """Write visible FP32 block scores into caller-owned storage.
 
@@ -173,7 +213,9 @@ def launch_gluon_msa_nvfp4_decode_scores_gfx950(
     [pages, 128, dim * 9/16] with E2M1 bytes followed by E4M3 scale bytes.
     Table rows and sequence lengths use int32 or int64. Untouched score tails
     retain their caller-initialized -inf. No cache or scratch allocation occurs.
-    ``chunks`` is an explicit experiment setting, fixed across graph replay.
+    ``chunks`` and ``register_prefetch`` are explicit experiment settings,
+    fixed across graph replay. Prefetch retains the next compressed page in
+    registers; it does not allocate scratch storage or change score arithmetic.
     """
     if query.ndim != 3 or cache.ndim != 3 or scores.ndim != 3:
         raise ValueError("Query, cache and scores must be three-dimensional")
@@ -244,5 +286,6 @@ def launch_gluon_msa_nvfp4_decode_scores_gfx950(
         CHUNKS=chunks,
         INIT_BLOCKS=init_blocks,
         LOCAL_BLOCKS=local_blocks,
+        REGISTER_PREFETCH=register_prefetch,
         num_warps=4,
     )

@@ -4703,3 +4703,20 @@ a fixed grid qualified at 8K/128K context and one/eight/sixteen requests. The fo
 batches, changed-input graph replay, and byte offsets beyond 2 GiB before
 comparing against the portable scorer with rotating cache addresses.
 Kernel timing is not AgentX throughput.
+
+
+## Experimental gfx950 NVFP4 index register prefetch
+
+An explicit `register_prefetch` launch setting tests loading the next
+compressed index page before computing the current page's BF16 MFMA scores.
+Only packed E2M1 bytes and E4M3 scale bytes cross the loop iteration in
+registers. The codec, BF16 rounding, causal mask, forced blocks and score
+storage are unchanged. Empty chunks and the final page use masked loads.
+No persistent or scratch allocation is added. Serving keeps prefetch disabled.
+
+The fork's `index_check` phase validates both choices against the Torch
+reference, including changed-input graph replay and cache offsets beyond
+2 GiB. It then compares the existing 256-split scorer against prefetch with
+64/128/256 splits at 8K, 128K and 256K context, using five alternating graph
+rounds over at least 512 MiB of rotating cache addresses. Extra registers may
+reduce occupancy; only measured improvements qualify for a serving trial.

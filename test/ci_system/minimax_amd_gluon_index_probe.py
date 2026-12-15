@@ -18,7 +18,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Compare the experimental native-conversion scorer with the portable scorer.
+"""Compare register prefetch with the validated native NVFP4 decode scorer.
 
 One GPU, identical quantized cache bytes, five alternating graph timing rounds,
 and at least 512 MiB of rotating cache addresses. This is not serving TPS.
@@ -32,48 +32,11 @@ import statistics
 from pathlib import Path
 
 import torch
-from tokenspeed_kernel._triton import triton
 from tokenspeed_kernel.numerics.torch.kvcache import torch_quantize_fp4_kv
-from tokenspeed_kernel.ops.attention.msa._triton.indexer import (
-    _decode_block_score_kernel,
-)
 from tokenspeed_kernel_amd.ops.gfx950.attention.msa.indexer import (
+    gluon_msa_nvfp4_decode_scores_gfx950,
     launch_gluon_msa_nvfp4_decode_scores_gfx950,
 )
-
-
-def portable(query, cache, scores, table, lens, width, chunks):
-    _decode_block_score_kernel[(lens.numel(), chunks)](
-        query,
-        cache,
-        scores,
-        table,
-        lens,
-        num_index_heads=query.shape[1],
-        scale=query.shape[2] ** -0.5,
-        init_blocks=0,
-        local_blocks=1,
-        decode_query_len=width,
-        max_blocks=table.shape[1],
-        num_chunks=chunks,
-        partition_by_visible_blocks=True,
-        stride_q_n=query.stride(0),
-        stride_q_h=query.stride(1),
-        stride_q_d=query.stride(2),
-        stride_k_page=cache.stride(0),
-        stride_k_pos=cache.stride(1),
-        stride_k_d=cache.stride(2),
-        stride_s_n=scores.stride(0),
-        stride_s_h=scores.stride(1),
-        stride_s_b=scores.stride(2),
-        stride_bt_b=table.stride(0),
-        head_dim=query.shape[2],
-        FP4=True,
-        BLOCK_Q=triton.next_power_of_2(width),
-        BLOCK_K=128,
-        num_warps=4,
-        num_stages=2,
-    )
 
 
 def capture(call):
@@ -115,7 +78,12 @@ def run_case(context, batch):
         batch, pages
     )
     lens = torch.full((batch,), context, dtype=torch.int32, device="cuda")
-    configs = [("portable", 64), ("gluon", 64), ("gluon", 128), ("gluon", 256)]
+    configs = [
+        ("baseline", 256),
+        ("prefetch", 64),
+        ("prefetch", 128),
+        ("prefetch", 256),
+    ]
     scores = {
         c: torch.full((batch * width, heads, pages), -torch.inf, device="cuda")
         for c in configs
@@ -123,30 +91,26 @@ def run_case(context, batch):
 
     def launch(config, cache):
         backend, chunks = config
-        if backend == "portable":
-            portable(query, cache, scores[config], table, lens, width, chunks)
-        else:
-            launch_gluon_msa_nvfp4_decode_scores_gfx950(
-                query,
-                cache,
-                scores[config],
-                table,
-                lens,
-                decode_query_len=width,
-                scale=dim**-0.5,
-                init_blocks=0,
-                local_blocks=1,
-                chunks=chunks,
-            )
+        launch_gluon_msa_nvfp4_decode_scores_gfx950(
+            query,
+            cache,
+            scores[config],
+            table,
+            lens,
+            decode_query_len=width,
+            scale=dim**-0.5,
+            init_blocks=0,
+            local_blocks=1,
+            chunks=chunks,
+            register_prefetch=backend == "prefetch",
+        )
 
     # Compare real scores before timing. CPU reference, codec and graph edge
     # cases must also have passed in the preceding pytest step.
     for config in configs:
         launch(config, base)
     for config in configs[1:]:
-        torch.testing.assert_close(
-            scores[config], scores[configs[0]], rtol=2e-5, atol=2e-5
-        )
+        torch.testing.assert_close(scores[config], scores[configs[0]], rtol=0, atol=0)
     graphs = {}
     for config in configs:
 
@@ -198,14 +162,33 @@ def main():
         (8192, 1),
         (8192, 16),
         (131072, 1),
+        (131072, 4),
         (131072, 8),
         (131072, 16),
+        (262144, 4),
+        (262144, 16),
     ]:
         result = run_case(context, batch)
         report["cases"].append(result)
         args.output.write_text(json.dumps(report, indent=2) + "\n")
         print(json.dumps(result), flush=True)
         torch.cuda.empty_cache()
+    codegen = args.output.parent / "index-codegen"
+    codegen.mkdir(exist_ok=True)
+    report["compiled_kernels"] = []
+    for key, compiled in gluon_msa_nvfp4_decode_scores_gfx950.device_caches[0][
+        0
+    ].items():
+        (codegen / f"{compiled.hash}.amdgcn").write_text(compiled.asm["amdgcn"])
+        (codegen / f"{compiled.hash}.llir").write_text(compiled.asm["llir"])
+        report["compiled_kernels"].append(
+            {
+                "hash": compiled.hash,
+                "specialization": str(key),
+                "shared_bytes": compiled.metadata.shared,
+                "warps": compiled.metadata.num_warps,
+            }
+        )
     report["complete"] = True
     args.output.write_text(json.dumps(report, indent=2) + "\n")
 

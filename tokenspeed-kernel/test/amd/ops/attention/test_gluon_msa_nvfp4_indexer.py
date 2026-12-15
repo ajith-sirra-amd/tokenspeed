@@ -138,8 +138,9 @@ def reference(query, cache, table, lens, width, scale, initial, local):
     "width,heads,dim", [(1, 1, 128), (3, 2, 64), (4, 1, 128), (8, 1, 128), (8, 2, 256)]
 )
 @pytest.mark.parametrize("initial,local", [(0, 0), (1, 2)])
+@pytest.mark.parametrize("register_prefetch", [False, True])
 def test_scores_match_reference_and_changed_length_graph(
-    width, heads, dim, initial, local
+    width, heads, dim, initial, local, register_prefetch
 ):
     query, cache, scores, table, lens = make_inputs(2, width, heads, dim, 7)
     scale = dim**-0.5
@@ -156,6 +157,7 @@ def test_scores_match_reference_and_changed_length_graph(
             init_blocks=initial,
             local_blocks=local,
             chunks=4,
+            register_prefetch=register_prefetch,
         )
 
     # Warmup covers the compile; the launch contract remains unchanged during
@@ -179,7 +181,8 @@ def test_scores_match_reference_and_changed_length_graph(
         torch.testing.assert_close(scores, expected, rtol=2e-5, atol=2e-5)
 
 
-def test_cache_page_offset_exceeds_two_gibibytes():
+@pytest.mark.parametrize("register_prefetch", [False, True])
+def test_cache_page_offset_exceeds_two_gibibytes(register_prefetch):
     dim, stride = 128, 128 * 72
     last = (2**31 + stride - 1) // stride
     cache = torch.empty((last + 1, 128, 72), dtype=torch.uint8, device="cuda")
@@ -200,5 +203,6 @@ def test_cache_page_offset_exceeds_two_gibibytes():
         init_blocks=0,
         local_blocks=0,
         chunks=1,
+        register_prefetch=register_prefetch,
     )
     torch.testing.assert_close(scores, torch.full_like(scores, 128.0), rtol=0, atol=0)
