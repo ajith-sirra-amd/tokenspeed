@@ -258,6 +258,20 @@ def main() -> None:
                 [
                     sys.executable,
                     "-m",
+                    "test.ci_system.minimax_amd_copy_probe",
+                    "--output",
+                    str(args.output / "copy-probe.json"),
+                ],
+                env=environment,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                check=True,
+                timeout=600,
+            )
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
                     "pytest",
                     "-q",
                     "amd/ops/attention/test_gluon_msa_nvfp4_prefill_indexer.py",

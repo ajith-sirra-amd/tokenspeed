@@ -11,6 +11,14 @@ lengths 64/256/1024/4096, including a sixteen-request case. Timings use five
 alternating rounds and at least 512 MiB of rotating cache addresses. A
 passing probe is required before any serving selection change.
 
+Before the kernel probe, a small copy diagnostic compares independent
+processes with tools disabled, tools registered but idle, CPU profiling,
+Proton profiling and combined CPU/Proton profiling. It measures host copy
+submission and synchronized completion separately for small metadata and
+page tables. This identifies instrumentation overhead; it does not model
+multi-rank contention or establish serving throughput. Each case verifies
+copied values. Only the selected GPU is visible to these processes.
+
 ## Native Gluon index serving candidate
 
 `minimax-mi355x-gluon-index-serving` enables the qualified scorer only for
