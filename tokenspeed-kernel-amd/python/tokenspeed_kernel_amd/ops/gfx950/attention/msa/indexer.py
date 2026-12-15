@@ -42,8 +42,15 @@ def _score_metadata(grid, kernel, args):
 
 
 @gluon.jit
-def _load_nvfp4_packed_rows(base, stride_row, DIM: gl.constexpr):
-    layout: gl.constexpr = gl.BlockedLayout([1, 4], [4, 16], [4, 1], [1, 0])
+def _load_nvfp4_packed_rows(
+    base, stride_row, DIM: gl.constexpr, DIRECT_LAYOUT: gl.constexpr
+):
+    # Match each lane's eight expanded BF16 values to the MFMA A operand.
+    # This trades the old coalescing pattern for less cross-lane data movement.
+    if DIRECT_LAYOUT:
+        layout: gl.constexpr = gl.BlockedLayout([1, 4], [16, 4], [4, 1], [1, 0])
+    else:
+        layout: gl.constexpr = gl.BlockedLayout([1, 4], [4, 16], [4, 1], [1, 0])
     rows = gl.arange(0, 128, layout=gl.SliceLayout(1, layout)).to(gl.int64)
     pairs = gl.arange(0, DIM // 2, layout=gl.SliceLayout(0, layout))
     packed = gl.load(base + rows[:, None] * stride_row + pairs[None, :])
@@ -107,9 +114,13 @@ def _decode_nvfp4_packed_rows(
 
 @gluon.jit
 def _load_nvfp4_rows(
-    base, stride_row, DIM: gl.constexpr, PACKED_CONVERSION: gl.constexpr
+    base,
+    stride_row,
+    DIM: gl.constexpr,
+    PACKED_CONVERSION: gl.constexpr,
+    DIRECT_LAYOUT: gl.constexpr,
 ):
-    packed, scales = _load_nvfp4_packed_rows(base, stride_row, DIM)
+    packed, scales = _load_nvfp4_packed_rows(base, stride_row, DIM, DIRECT_LAYOUT)
     return _decode_nvfp4_packed_rows(packed, scales, DIM, PACKED_CONVERSION)
 
 
@@ -139,6 +150,7 @@ def gluon_msa_nvfp4_decode_scores_gfx950(
     LOCAL_BLOCKS: gl.constexpr,
     REGISTER_PREFETCH: gl.constexpr,
     PACKED_CONVERSION: gl.constexpr,
+    DIRECT_LAYOUT: gl.constexpr,
 ):
     request = gl.program_id(0).to(gl.int64)
     chunk = gl.program_id(1).to(gl.int64)
@@ -175,7 +187,10 @@ def gluon_msa_nvfp4_decode_scores_gfx950(
         if REGISTER_PREFETCH:
             first_page = gl.load(table + first).to(gl.int64)
             packed, scale_codes = _load_nvfp4_packed_rows(
-                index_k_cache + first_page * stride_k_page, stride_k_pos, DIM
+                index_k_cache + first_page * stride_k_page,
+                stride_k_pos,
+                DIM,
+                DIRECT_LAYOUT,
             )
         for block in range(first, last):
             if REGISTER_PREFETCH:
@@ -189,6 +204,7 @@ def gluon_msa_nvfp4_decode_scores_gfx950(
                     stride_k_pos,
                     DIM,
                     PACKED_CONVERSION,
+                    DIRECT_LAYOUT,
                 )
             key = gl.convert_layout(key, operand_a)
             if REGISTER_PREFETCH:
@@ -198,7 +214,10 @@ def gluon_msa_nvfp4_decode_scores_gfx950(
                 if block + 1 < last:
                     next_page = gl.load(table + block + 1).to(gl.int64)
                     next_packed, next_scales = _load_nvfp4_packed_rows(
-                        index_k_cache + next_page * stride_k_page, stride_k_pos, DIM
+                        index_k_cache + next_page * stride_k_page,
+                        stride_k_pos,
+                        DIM,
+                        DIRECT_LAYOUT,
                     )
                 else:
                     next_packed, next_scales = packed, scale_codes
@@ -245,6 +264,7 @@ def launch_gluon_msa_nvfp4_decode_scores_gfx950(
     chunks: int,
     register_prefetch: bool,
     packed_conversion: bool,
+    direct_layout: bool,
 ) -> None:
     """Write visible FP32 block scores into caller-owned storage.
 
@@ -257,6 +277,8 @@ def launch_gluon_msa_nvfp4_decode_scores_gfx950(
     registers; it does not allocate scratch storage or change score arithmetic.
     ``packed_conversion`` selects paired FP32 multiply and BF16 rounding
     instructions, preserving the scalar codec bit for bit.
+    ``direct_layout`` loads row/channel groups in the MFMA lane order; the
+    cache storage and scoring arithmetic are unchanged.
     """
     if query.ndim != 3 or cache.ndim != 3 or scores.ndim != 3:
         raise ValueError("Query, cache and scores must be three-dimensional")
@@ -329,5 +351,6 @@ def launch_gluon_msa_nvfp4_decode_scores_gfx950(
         LOCAL_BLOCKS=local_blocks,
         REGISTER_PREFETCH=register_prefetch,
         PACKED_CONVERSION=packed_conversion,
+        DIRECT_LAYOUT=direct_layout,
         num_warps=4,
     )

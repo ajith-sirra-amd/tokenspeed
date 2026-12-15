@@ -4731,3 +4731,13 @@ values into one packed BF16 register. It keeps the current cache bytes,
 causal masks and score math. The experiment compares every signed FP4 code
 and finite positive E4M3 scale bit for bit, plus graph replay and wide
 offsets. Serving keeps this setting disabled pending MI355X timing.
+
+
+### NVFP4 index scorer lane-order experiment
+
+An explicit `direct_layout` setting loads the same packed bytes with sixteen
+row lanes and four channel lanes per wave, matching the BF16 MFMA operand
+order. This changes GPU lane ownership, not the cache format. Timing and
+assembly capture test whether fewer layout-conversion instructions outweigh
+the different memory coalescing. Both scalar and packed conversion are
+checked against the same reference. Serving leaves the setting disabled.

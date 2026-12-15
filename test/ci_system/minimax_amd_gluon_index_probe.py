@@ -18,7 +18,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Compare packed conversion with the validated native NVFP4 decode scorer.
+"""Compare MFMA lane ordering with the validated native NVFP4 decode scorer.
 
 One GPU, identical quantized cache bytes, five alternating graph timing rounds,
 and at least 512 MiB of rotating cache addresses. This is not serving TPS.
@@ -80,9 +80,10 @@ def run_case(context, batch):
     lens = torch.full((batch,), context, dtype=torch.int32, device="cuda")
     configs = [
         ("baseline", 256),
-        ("packed", 64),
-        ("packed", 128),
         ("packed", 256),
+        ("direct", 128),
+        ("direct", 256),
+        ("direct_packed", 256),
     ]
     scores = {
         c: torch.full((batch * width, heads, pages), -torch.inf, device="cuda")
@@ -103,7 +104,8 @@ def run_case(context, batch):
             local_blocks=1,
             chunks=chunks,
             register_prefetch=False,
-            packed_conversion=backend == "packed",
+            packed_conversion=backend in ("packed", "direct_packed"),
+            direct_layout=backend in ("direct", "direct_packed"),
         )
 
     # Compare real scores before timing. CPU reference, codec and graph edge
