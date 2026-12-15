@@ -4711,7 +4711,8 @@ An explicit `register_prefetch` launch setting tests loading the next
 compressed index page before computing the current page's BF16 MFMA scores.
 Only packed E2M1 bytes and E4M3 scale bytes cross the loop iteration in
 registers. The codec, BF16 rounding, causal mask, forced blocks and score
-storage are unchanged. Empty chunks and the final page use masked loads.
+storage are unchanged. Uniform guards skip empty chunks and final-page
+prefetches without adding a scalar mask to vector memory operations.
 No persistent or scratch allocation is added. Serving keeps prefetch disabled.
 
 The fork's `index_check` phase validates both choices against the Torch

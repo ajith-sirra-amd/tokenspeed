@@ -42,17 +42,13 @@ def _score_metadata(grid, kernel, args):
 
 
 @gluon.jit
-def _load_nvfp4_packed_rows(base, stride_row, valid, DIM: gl.constexpr):
+def _load_nvfp4_packed_rows(base, stride_row, DIM: gl.constexpr):
     layout: gl.constexpr = gl.BlockedLayout([1, 4], [4, 16], [4, 1], [1, 0])
     rows = gl.arange(0, 128, layout=gl.SliceLayout(1, layout)).to(gl.int64)
     pairs = gl.arange(0, DIM // 2, layout=gl.SliceLayout(0, layout))
-    packed = gl.load(
-        base + rows[:, None] * stride_row + pairs[None, :], mask=valid, other=0
-    )
+    packed = gl.load(base + rows[:, None] * stride_row + pairs[None, :])
     scales = gl.load(
         base + rows[:, None] * stride_row + DIM // 2 + pairs[None, :] // 8,
-        mask=valid,
-        other=0,
     )
     return packed, scales
 
@@ -78,7 +74,7 @@ def _decode_nvfp4_packed_rows(packed, scales, DIM: gl.constexpr):
 
 @gluon.jit
 def _load_nvfp4_rows(base, stride_row, DIM: gl.constexpr):
-    packed, scales = _load_nvfp4_packed_rows(base, stride_row, True, DIM)
+    packed, scales = _load_nvfp4_packed_rows(base, stride_row, DIM)
     return _decode_nvfp4_packed_rows(packed, scales, DIM)
 
 
@@ -139,58 +135,59 @@ def gluon_msa_nvfp4_decode_scores_gfx950(
     row_blocks = gl.cdiv(visible, 128)
     key_rows = gl.arange(0, 128, layout=gl.SliceLayout(1, mma))
     table = block_table + request * stride_bt_b
-    if REGISTER_PREFETCH:
-        first_page = gl.load(table + first, mask=first < last, other=0).to(gl.int64)
-        packed, scale_codes = _load_nvfp4_packed_rows(
-            index_k_cache + first_page * stride_k_page, stride_k_pos, first < last, DIM
-        )
-    for block in range(first, last):
+    if first < last:
         if REGISTER_PREFETCH:
-            key = _decode_nvfp4_packed_rows(packed, scale_codes, DIM)
-            # Issue the next compressed-page loads before this page's MFMA.
-            # Mask the last/empty chunk so no invisible table entry is read.
-            next_block = block + 1
-            next_page = gl.load(table + next_block, mask=next_block < last, other=0).to(
-                gl.int64
+            first_page = gl.load(table + first).to(gl.int64)
+            packed, scale_codes = _load_nvfp4_packed_rows(
+                index_k_cache + first_page * stride_k_page, stride_k_pos, DIM
             )
-        else:
-            page = gl.load(table + block).to(gl.int64)
-            key = _load_nvfp4_rows(
-                index_k_cache + page * stride_k_page, stride_k_pos, DIM
+        for block in range(first, last):
+            if REGISTER_PREFETCH:
+                key = _decode_nvfp4_packed_rows(packed, scale_codes, DIM)
+            else:
+                page = gl.load(table + block).to(gl.int64)
+                key = _load_nvfp4_rows(
+                    index_k_cache + page * stride_k_page, stride_k_pos, DIM
+                )
+            key = gl.convert_layout(key, operand_a)
+            if REGISTER_PREFETCH:
+                # Uniform guards keep these loads vectorized. A broadcast scalar
+                # mask otherwise scalarizes packed bytes and raises register use.
+                # Issue the page loads after the layout conversion's LDS barriers.
+                if block + 1 < last:
+                    next_page = gl.load(table + block + 1).to(gl.int64)
+                    next_packed, next_scales = _load_nvfp4_packed_rows(
+                        index_k_cache + next_page * stride_k_page, stride_k_pos, DIM
+                    )
+                else:
+                    next_packed, next_scales = packed, scale_codes
+            dots = (
+                gl.amd.cdna4.mfma(
+                    key, query, gl.zeros((128, PACKED_Q), gl.float32, mma)
+                )
+                * scale
             )
-        key = gl.convert_layout(key, operand_a)
-        if REGISTER_PREFETCH:
-            # Start the page loads after the layout conversion's LDS barriers.
-            next_packed, next_scales = _load_nvfp4_packed_rows(
-                index_k_cache + next_page * stride_k_page,
-                stride_k_pos,
-                next_block < last,
-                DIM,
+            dots = gl.where(
+                (block * 128 + key_rows[:, None] < visible[None, :]) & live[None, :],
+                dots,
+                -float("inf"),
             )
-        dots = (
-            gl.amd.cdna4.mfma(key, query, gl.zeros((128, PACKED_Q), gl.float32, mma))
-            * scale
-        )
-        dots = gl.where(
-            (block * 128 + key_rows[:, None] < visible[None, :]) & live[None, :],
-            dots,
-            -float("inf"),
-        )
-        block_scores = gl.max(dots, axis=0)
-        forced = (block < INIT_BLOCKS) | (
-            (block >= gl.maximum(0, row_blocks - LOCAL_BLOCKS)) & (block < row_blocks)
-        )
-        block_scores = gl.where(forced, float("inf"), block_scores)
-        gl.store(
-            scores
-            + (request * decode_query_len + out_queries) * stride_s_n
-            + out_heads * stride_s_h
-            + block,
-            block_scores,
-            mask=live,
-        )
-        if REGISTER_PREFETCH:
-            packed, scale_codes = next_packed, next_scales
+            block_scores = gl.max(dots, axis=0)
+            forced = (block < INIT_BLOCKS) | (
+                (block >= gl.maximum(0, row_blocks - LOCAL_BLOCKS))
+                & (block < row_blocks)
+            )
+            block_scores = gl.where(forced, float("inf"), block_scores)
+            gl.store(
+                scores
+                + (request * decode_query_len + out_queries) * stride_s_n
+                + out_heads * stride_s_h
+                + block,
+                block_scores,
+                mask=live,
+            )
+            if REGISTER_PREFETCH:
+                packed, scale_codes = next_packed, next_scales
 
 
 def launch_gluon_msa_nvfp4_decode_scores_gfx950(

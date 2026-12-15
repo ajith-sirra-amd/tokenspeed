@@ -1,5 +1,5 @@
 name: MiniMax AMD validation
-run-name: MiniMax MI355X | NVFP4 index prefetch
+run-name: MiniMax MI355X | NVFP4 prefetch vector loads
 
 on:
   workflow_dispatch:
