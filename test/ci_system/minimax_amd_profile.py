@@ -139,7 +139,7 @@ def summarize_kernels(
     repaired_traces = {}
     for path in paths:
         match = re.search(
-            r"-TP(\d+)(?:-(EXTEND|DECODE))?"
+            r"-TP(\d+)(?:-(EXTEND|PREFILL_WAVE|DECODE))?"
             r"(?:\.trace\.json\.gz|\.proton\.chrome_trace)$",
             path.name,
         )
@@ -198,7 +198,9 @@ def summarize_forwards(
     captures = {}
     repaired_traces = {}
     for path in paths:
-        match = re.search(r"-TP(\d+)-(EXTEND|DECODE)\.trace\.json\.gz$", path.name)
+        match = re.search(
+            r"-TP(\d+)-(EXTEND|PREFILL_WAVE|DECODE)\.trace\.json\.gz$", path.name
+        )
         if match is None or (int(match[1]), match[2]) in captures:
             raise ValueError(f"Unexpected or duplicate CPU trace: {path}")
         events, repaired = read_trace(path)
@@ -238,7 +240,7 @@ def summarize_forwards(
                     **metadata,
                 }
             )
-        modes = ("EXTEND", "MIXED") if match[2] == "EXTEND" else ("DECODE",)
+        modes = ("DECODE",) if match[2] == "DECODE" else ("EXTEND", "MIXED")
         if not any(forward["mode"] in modes for forward in forwards):
             raise ValueError(f"No {match[2]} forward annotations in {path}")
         captures[(int(match[1]), match[2])] = forwards
@@ -319,9 +321,15 @@ def retain_stage_traces(source: Path, destination: Path, *, stage: str) -> None:
 
 
 def require_pure_windows(forwards: dict) -> None:
-    """Reject mixed captures instead of reporting their kernels as pure decode."""
+    """Enforce pure-stage labels; a prefill wave may include overlapped decode."""
     for capture in forwards["captures"]:
         stage = capture["stage"]
+        if stage == "PREFILL_WAVE":
+            if not any(f["num_extends"] > 0 for f in capture["forwards"]):
+                raise ValueError("Prefill wave contains no prefill work")
+            continue
+        if stage not in ("EXTEND", "DECODE"):
+            raise ValueError(f"Unknown capture stage: {stage}")
         for forward in capture["forwards"]:
             expected_extends = forward["scheduled_requests"] if stage == "EXTEND" else 0
             if forward["mode"] != stage or forward["num_extends"] != expected_extends:
@@ -350,7 +358,7 @@ def profile_server(
     prefix_tokens = 131072
     input_tokens = prefix_tokens + 1024
     profile_output_tokens = 1024
-    capture_steps = {"EXTEND": None, "DECODE": 4}
+    capture_steps = {"PREFILL_WAVE": None, "DECODE": 4}
     prefix = rng.choices(allowed, k=prefix_tokens)
     plan = {
         "hardware": hardware,
@@ -363,7 +371,7 @@ def profile_server(
         "prefill_output_tokens": 1,
         "prefill_chunk_size": prefill_chunk_size,
         "capture_steps_per_stage": capture_steps,
-        "scope": f"A prefill wave generating one token per request, then four decode forwards after every request has emitted text in a separate C{concurrency} wave. Actual batch sizes are recorded in forward-summary.json. Long-context kernel diagnostic, not benchmark throughput.",
+        "scope": f"A prefill wave generating one token per request, then four decode forwards after every request has emitted text in a separate C{concurrency} wave. Actual batch sizes are recorded in forward-summary.json. The prefill wave includes any overlapping decode forwards and is not a pure-prefill kernel breakdown. Long-context kernel diagnostic, not benchmark throughput.",
     }
     (output / "profile-workload.json").write_text(json.dumps(plan, indent=2))
 
@@ -427,17 +435,21 @@ def profile_server(
 
     # A step limit counts committed forwards; overlap may already have launched
     # the next decode before the first commit stops profiling. End each request
-    # after its prefill token and explicitly stop after the wave drains instead.
-    prefill_dir = start_window("EXTEND")
+    # after one token and stop after the wave drains. The executor may still
+    # launch a decode before observing completion, so label this whole wave
+    # explicitly; never report its combined kernels as pure prefill.
+    prefill_dir = start_window("PREFILL_WAVE")
     prefill_results = workload(1)
     stopped = request_json(f"{base}/stop_profile", {}, timeout=120)
-    (output / "profile-stop-extend.json").write_text(json.dumps(stopped, indent=2))
+    (output / "profile-stop-prefill_wave.json").write_text(
+        json.dumps(stopped, indent=2)
+    )
     if stopped["status"] != "success":
         raise RuntimeError(f"Profiler did not stop: {stopped}")
     (output / "profile-prefill-requests.json").write_text(
         json.dumps(prefill_results, indent=2)
     )
-    retain_stage_traces(prefill_dir, trace_dir, stage="EXTEND")
+    retain_stage_traces(prefill_dir, trace_dir, stage="PREFILL_WAVE")
 
     first_tokens = Queue()
 
@@ -514,7 +526,7 @@ def profile_server(
     forwards = summarize_forwards(
         sorted(trace_dir.glob("*.trace.json.gz")),
         expected_ranks=tp,
-        expected_stages=("EXTEND", "DECODE"),
+        expected_stages=("PREFILL_WAVE", "DECODE"),
     )
     (output / "forward-summary.json").write_text(json.dumps(forwards, indent=2))
     require_pure_windows(forwards)
@@ -527,7 +539,7 @@ def profile_server(
         raise ValueError("Decode capture did not preserve the requested concurrency")
     paths = sorted(trace_dir.glob("*.proton.chrome_trace"))
     summary = summarize_kernels(
-        paths, expected_ranks=tp, expected_stages=("EXTEND", "DECODE")
+        paths, expected_ranks=tp, expected_stages=("PREFILL_WAVE", "DECODE")
     )
     summary.update(plan)
     summary["by_stage"] = {
@@ -536,7 +548,7 @@ def profile_server(
             expected_ranks=tp,
             expected_stages=(stage,),
         )
-        for stage in ("EXTEND", "DECODE")
+        for stage in ("PREFILL_WAVE", "DECODE")
     }
     (output / "kernel-summary.json").write_text(json.dumps(summary, indent=2))
     for suffix, report in [

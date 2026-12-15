@@ -139,6 +139,56 @@ def test_profile_accepts_pure_prefill_and_decode_windows():
     )
 
 
+def test_prefill_wave_retains_overlap_without_claiming_pure_prefill(tmp_path):
+    events = [
+        forward_event(
+            mode="EXTEND", num_extends=1, input_lengths=[1024], prefix_lengths=[131072]
+        ),
+        forward_event(
+            mode="DECODE", num_extends=0, input_lengths=[8], prefix_lengths=[]
+        ),
+        event("prefill_gemm", "kernel", 1000),
+        event("decode_gemm", "kernel", 500),
+    ]
+    path = cpu_stage_trace(tmp_path, "PREFILL_WAVE", events)
+    forwards = summarize_forwards(
+        [path], expected_ranks=1, expected_stages=("PREFILL_WAVE",)
+    )
+    require_pure_windows(forwards)
+    assert [f["mode"] for f in forwards["captures"][0]["forwards"]] == [
+        "EXTEND",
+        "DECODE",
+    ]
+    kernels = summarize_kernels(
+        [path], expected_ranks=1, expected_stages=("PREFILL_WAVE",)
+    )
+    assert kernels["total_kernel_ms"] == 1.5
+    assert kernels["stages"] == ["PREFILL_WAVE"]
+    forwards["captures"][0]["stage"] = "EXTEND"
+    with pytest.raises(ValueError, match="Interleaved batch"):
+        require_pure_windows(forwards)
+
+
+def test_prefill_wave_requires_actual_prefill_work():
+    with pytest.raises(ValueError, match="no prefill work"):
+        require_pure_windows(
+            {
+                "captures": [
+                    {
+                        "stage": "PREFILL_WAVE",
+                        "forwards": [
+                            {
+                                "mode": "DECODE",
+                                "num_extends": 0,
+                                "scheduled_requests": 1,
+                            }
+                        ],
+                    }
+                ]
+            }
+        )
+
+
 @pytest.mark.parametrize(
     "concurrency,chunk,expected",
     [(1, 2048, 1), (16, 2048, 8), (16, 512, 12), (64, 2048, 12)],
