@@ -1,0 +1,37 @@
+name: MiniMax PR validation
+run-name: "MiniMax PR checks | MI355X | HIP + Gluon"
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: minimax-mi355x-bringup
+  cancel-in-progress: false
+jobs:
+  validate:
+    if: github.repository == 'ajith-sirra-amd/tokenspeed'
+    runs-on: [self-hosted, Linux, X64, mi355x]
+    timeout-minutes: 90
+    steps:
+      - name: Verify runner
+        run: test "$RUNNER_NAME" = tokenspeed-mi355x-01
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build reviewed AMD image and validate PR fixes
+        run: bash .github/minimax-pr-validate.sh
+      - name: Upload validation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: minimax-pr-checks-${{ github.run_id }}
+          path: ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}
+          if-no-files-found: error
+      - name: Clean this run's container
+        if: always()
+        run: |
+          test "$RUNNER_NAME" = tokenspeed-mi355x-01
+          container="ts-minimax-pr-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          if docker container inspect "$container" >/dev/null 2>&1; then
+            docker rm -f "$container"
+          fi

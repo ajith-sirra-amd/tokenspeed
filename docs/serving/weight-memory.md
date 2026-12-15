@@ -103,6 +103,38 @@ execution retains those workspaces because captured kernels may refer to them.
 
 ## Allocator runtime requirements
 
+The published `torch_memory_saver==0.0.10` Linux x86 wheel links CUDA, so a
+version pin alone does not enable HIP. The `tokenspeed-kernel-amd` package
+provides `rocm_setup` without importing Torch, Triton, or profiling hooks before
+the runtime search path is configured. The helper rebuilds
+it for HIP, replacing any installed wheel or cached build. It uses the selected
+`ROCM_HOME` or `ROCM_PATH`, otherwise the TheRock SDK reported by `rocm-sdk`, or
+the SDK containing `hipcc`. An executable `hipcc` is required.
+
+For an installed TokenSpeed kernel package, use the same helper as AMD Docker
+and CI (no CI environment is needed):
+
+```bash
+python -m tokenspeed_kernel_amd.rocm_setup install --version 0.0.10
+runtime_path=$(python -m tokenspeed_kernel_amd.rocm_setup runtime "$VIRTUAL_ENV/tokenspeed-rocm-runtime")
+export LD_LIBRARY_PATH="${runtime_path}${runtime_path:+${LD_LIBRARY_PATH:+:}}${LD_LIBRARY_PATH:-}"
+```
+
+Run this in the activated virtual environment before starting TokenSpeed. From
+a source checkout, the helper can also run before the kernel package is
+installed:
+
+```bash
+python tokenspeed-kernel-amd/python/tokenspeed_kernel_amd/rocm_setup.py install \
+  --requirements tokenspeed-kernel/python/requirements/rocm-thirdparty.txt
+```
+
+The `runtime` command resolves versioned HIP/HSA names to Torch's bundled
+libraries using their actual ABI majors. It prints only the library search
+path; warnings remain on stderr. Repeating it refreshes changed aliases.
+Unified SDK installations without bundled HIP/HSA libraries need no override.
+NVIDIA setup is unchanged.
+
 The allocator must recognize managed pointers when they are freed outside their
 allocation region, and must separate pools by both tag and CPU-backup policy.
 Some `0.0.9.post1` binaries lack the former fix. Validate clean process shutdown

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify installed ROCm CI package stacks against their pins."""
+"""Verify pinned ROCm packages."""
 
 import importlib
 import importlib.metadata
