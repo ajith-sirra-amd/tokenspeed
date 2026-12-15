@@ -4696,7 +4696,9 @@ FP32 score buffer and initializes invisible columns to negative infinity.
 Device sequence lengths determine causal visibility within a fixed grid.
 Forced initial/local blocks keep positive infinity.
 
-This experimental launcher is not selected by serving. The fork's
+The fork selects this scorer for gfx950 BF16-query/NVFP4-index decode. Other
+formats retain their existing implementations. The launch uses 256 splits,
+a fixed grid qualified at 8K/128K context and one/eight/sixteen requests. The fork's
 `index_check` phase tests finite scales and signed values, causal/ragged
 batches, changed-input graph replay, and byte offsets beyond 2 GiB before
 comparing against the portable scorer with rotating cache addresses.

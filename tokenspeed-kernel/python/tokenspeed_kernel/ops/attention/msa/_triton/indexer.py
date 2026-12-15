@@ -23,6 +23,11 @@ from tokenspeed_kernel.platform import current_platform
 SPARSE_BLOCK_SIZE = 128
 _is_nvidia = current_platform().is_nvidia
 
+if current_platform().is_cdna4:
+    from tokenspeed_kernel_amd.ops.gfx950.attention.msa.indexer import (
+        launch_gluon_msa_nvfp4_decode_scores_gfx950,
+    )
+
 if current_platform().is_blackwell:
     try:
         from tokenspeed_kernel.ops.attention.msa._cute_dsl.decode_score import (
@@ -534,7 +539,24 @@ def minimax_indexer(
             assert score_out.size() == (tokens, num_heads, max_blocks)
             scores = score_out
 
-        if _cutedsl_decode_score is not None and _cutedsl_decode_score_supported(
+        if fp4 and current_platform().is_cdna4 and index_q.dtype == torch.bfloat16:
+            # Keep this facade's paged-cache, score-buffer and top-k contract;
+            # only the gfx950 packed-key scoring kernel changes. A fixed grid
+            # covers changed context lengths during graph replay. 256 splits
+            # improved all measured 8K/128K Q8 cases (B1/B8/B16).
+            launch_gluon_msa_nvfp4_decode_scores_gfx950(
+                index_q,
+                cache_pages,
+                scores,
+                block_table[:, :max_blocks],
+                seq_lens,
+                decode_query_len=decode_query_len,
+                scale=float(scale),
+                init_blocks=int(init_blocks),
+                local_blocks=int(local_blocks),
+                chunks=256,
+            )
+        elif _cutedsl_decode_score is not None and _cutedsl_decode_score_supported(
             index_q, cache_pages, decode_query_len, max_blocks
         ):
             _cutedsl_decode_score(

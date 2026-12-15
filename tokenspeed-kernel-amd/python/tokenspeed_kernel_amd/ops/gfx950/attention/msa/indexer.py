@@ -23,7 +23,8 @@
 Read the existing 128-token pages directly, use native E2M1 conversion, and
 round the E4M3-scaled key to BF16 before MFMA. The cache format, causal mask,
 forced blocks and FP32 score contract match the portable MSA scorer. This
-launcher is not registered for serving until correctness and timing qualify it.
+launcher serves the gfx950 BF16-query/NVFP4-index path through the existing
+MSA facade; other cache/query formats retain their current scoring kernels.
 """
 
 from __future__ import annotations

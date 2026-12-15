@@ -1,5 +1,5 @@
 name: MiniMax AMD validation
-run-name: MiniMax MI355X | Gluon index scorer | 1 GPU
+run-name: MiniMax MI355X | ${{ inputs.phase }} TP${{ inputs.tp }} C${{ inputs.agentic_concurrency }} | Gluon index
 
 on:
   workflow_dispatch:

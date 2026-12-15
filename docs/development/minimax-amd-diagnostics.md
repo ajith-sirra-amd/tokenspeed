@@ -1,5 +1,21 @@
 # MiniMax AMD execution diagnostics
 
+## Native Gluon index serving candidate
+
+`minimax-mi355x-gluon-index-serving` enables the qualified scorer only for
+gfx950 BF16 queries with NVFP4 index keys. The existing MSA facade retains
+cache writes, score buffers, masks and top-k selection. Other formats and
+platforms retain their existing path. Before model startup, the workflow
+runs the 14 new GPU checks plus the existing packed-index/selection suite.
+
+Probe run `49515520209` passed all 14 checks. With 128K history, C16 and
+query width eight, five alternating graph timing rounds measured 142.04 us
+for the portable scorer and 67.56 us for Gluon with 256 splits: 52.4% less
+kernel time. All measured 8K/128K cases improved; this is not serving TPS.
+The serving branch removes the two HIP queue controls, restoring the launch
+environment of the completed AgentX baseline. Client requests, model/cache
+formats, DSpark seven proposals and synthetic acceptance 4.04 are unchanged.
+
 ## Native NVFP4 index conversion experiment
 
 `minimax-mi355x-gluon-index-score` adds an isolated Gluon scorer for the

@@ -482,6 +482,10 @@ def main() -> None:
     if os.environ["MINIMAX_INDEX_CACHE_DTYPE"] == "nvfp4":
         fp4_suites = [
             (
+                "gluon-nvfp4-index",
+                ["amd/ops/attention/test_gluon_msa_nvfp4_indexer.py"],
+            ),
+            (
                 "nvfp4-index",
                 [
                     "ops/test_msa_nvfp4_index.py",
