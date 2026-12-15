@@ -1,5 +1,5 @@
 name: MiniMax AMD validation
-run-name: MiniMax MI355X | ${{ inputs.phase }} TP${{ inputs.tp }} C${{ inputs.agentic_concurrency }} | Gluon index
+run-name: MiniMax MI355X | TP4 decode C4-C8-C16 | profiler A-B
 
 on:
   workflow_dispatch:

@@ -567,17 +567,9 @@ def run_smoke(
                     concurrency=int(os.environ["MINIMAX_AGENTIC_CONCURRENCY"]),
                 )
             if validation == "profile":
-                from test.ci_system.minimax_amd_profile import profile_server
+                from test.ci_system.minimax_amd_decode_wait import run_decode_wait_probe
 
-                profile_server(
-                    base,
-                    output,
-                    snapshot,
-                    hardware=os.environ["MINIMAX_HARDWARE"],
-                    tp=tp,
-                    concurrency=int(os.environ["MINIMAX_AGENTIC_CONCURRENCY"]),
-                    prefill_chunk_size=prefill_chunk_size,
-                )
+                run_decode_wait_probe(base, output, snapshot, tp=tp)
             if validation == "accuracy":
                 from test.ci_system.minimax_amd_accuracy import evaluate
 

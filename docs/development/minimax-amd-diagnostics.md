@@ -1,5 +1,20 @@
 # MiniMax AMD execution diagnostics
 
+## Four-rank decode waiting diagnostic
+
+The `minimax-mi355x-decode-wait-probe` experiment keeps the qualified native
+index scorer and serving command. Its profile phase compares idle profiler,
+Proton alone and CPU+Proton on identical warmed 132096-token prompts with
+1024 generated tokens, at C4/C8/C16. Two rounds reverse profiling-mode order.
+All modes retain registered profiling tools; idle is not a tools-disabled
+process. Four-forward captures start only after every request emits text.
+The CPU+Proton traces must prove four pure full-concurrency decode forwards
+on every rank; GPU-only captures cannot establish batch metadata themselves.
+Request timing includes profiler-start overhead and is separate from summed
+GPU durations. Raw traces, per-request timings and incremental results are
+saved under `decode-wait-*`. This is a short diagnostic, not AgentX throughput.
+
+
 ## Native Gluon index serving candidate
 
 `minimax-mi355x-gluon-index-serving` enables the qualified scorer only for
