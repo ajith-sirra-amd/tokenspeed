@@ -77,16 +77,19 @@ def decode_torch(cache, dim):
 
 
 @gluon.jit
-def decode_rows(packed, output, DIM: gl.constexpr):
-    tile = _load_nvfp4_rows(packed, DIM * 9 // 16, DIM)
+def decode_rows(packed, output, DIM: gl.constexpr, PACKED_CONVERSION: gl.constexpr):
+    tile = _load_nvfp4_rows(packed, DIM * 9 // 16, DIM, PACKED_CONVERSION)
     layout: gl.constexpr = tile.type.layout
     rows = gl.arange(0, 128, layout=gl.SliceLayout(1, layout))
     dims = gl.arange(0, DIM, layout=gl.SliceLayout(0, layout))
     gl.store(output + rows[:, None] * DIM + dims[None, :], tile)
 
 
+@pytest.mark.parametrize("packed_conversion", [False, True])
 @pytest.mark.parametrize("dim", [64, 128, 256])
-def test_native_codec_matches_every_finite_positive_scale_and_signed_fp4(dim):
+def test_native_codec_matches_every_finite_positive_scale_and_signed_fp4(
+    dim, packed_conversion
+):
     # Each row covers every FP4 code in both nibbles, in opposite order.
     # Rows cover all positive finite E4M3 scales, including subnormals.
     packed = torch.empty((128, dim * 9 // 16), dtype=torch.uint8, device="cuda")
@@ -96,7 +99,9 @@ def test_native_codec_matches_every_finite_positive_scale_and_signed_fp4(dim):
         torch.arange(128, device="cuda").clamp_max(126).byte()[:, None]
     )
     got = torch.empty((128, dim), dtype=torch.bfloat16, device="cuda")
-    decode_rows[(1,)](packed, got, DIM=dim, num_warps=4)
+    decode_rows[(1,)](
+        packed, got, DIM=dim, PACKED_CONVERSION=packed_conversion, num_warps=4
+    )
     assert torch.equal(
         got.view(torch.int16), decode_torch(packed, dim).view(torch.int16)
     )
@@ -139,8 +144,9 @@ def reference(query, cache, table, lens, width, scale, initial, local):
 )
 @pytest.mark.parametrize("initial,local", [(0, 0), (1, 2)])
 @pytest.mark.parametrize("register_prefetch", [False, True])
+@pytest.mark.parametrize("packed_conversion", [False, True])
 def test_scores_match_reference_and_changed_length_graph(
-    width, heads, dim, initial, local, register_prefetch
+    width, heads, dim, initial, local, register_prefetch, packed_conversion
 ):
     query, cache, scores, table, lens = make_inputs(2, width, heads, dim, 7)
     scale = dim**-0.5
@@ -158,6 +164,7 @@ def test_scores_match_reference_and_changed_length_graph(
             local_blocks=local,
             chunks=4,
             register_prefetch=register_prefetch,
+            packed_conversion=packed_conversion,
         )
 
     # Warmup covers the compile; the launch contract remains unchanged during
@@ -182,7 +189,8 @@ def test_scores_match_reference_and_changed_length_graph(
 
 
 @pytest.mark.parametrize("register_prefetch", [False, True])
-def test_cache_page_offset_exceeds_two_gibibytes(register_prefetch):
+@pytest.mark.parametrize("packed_conversion", [False, True])
+def test_cache_page_offset_exceeds_two_gibibytes(register_prefetch, packed_conversion):
     dim, stride = 128, 128 * 72
     last = (2**31 + stride - 1) // stride
     cache = torch.empty((last + 1, 128, 72), dtype=torch.uint8, device="cuda")
@@ -204,5 +212,6 @@ def test_cache_page_offset_exceeds_two_gibibytes(register_prefetch):
         local_blocks=0,
         chunks=1,
         register_prefetch=register_prefetch,
+        packed_conversion=packed_conversion,
     )
     torch.testing.assert_close(scores, torch.full_like(scores, 128.0), rtol=0, atol=0)

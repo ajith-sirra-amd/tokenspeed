@@ -54,7 +54,9 @@ def _load_nvfp4_packed_rows(base, stride_row, DIM: gl.constexpr):
 
 
 @gluon.jit
-def _decode_nvfp4_packed_rows(packed, scales, DIM: gl.constexpr):
+def _decode_nvfp4_packed_rows(
+    packed, scales, DIM: gl.constexpr, PACKED_CONVERSION: gl.constexpr
+):
     # Keep the exact E4M3 scale and round the product once to BF16.
     scale = scales.to(gl.float8e4nv, bitcast=True).to(gl.float32)
     values = gl.inline_asm_elementwise(
@@ -65,6 +67,37 @@ def _decode_nvfp4_packed_rows(packed, scales, DIM: gl.constexpr):
         is_pure=True,
         pack=1,
     )
+    if PACKED_CONVERSION:
+        # Multiply both FP32 values with the exact E4M3 scale, then round and
+        # pack once. Keep the pair in one register for the MFMA layout.
+        scale_bits = scale.to(gl.int32, bitcast=True).to(gl.int64)
+        values = gl.inline_asm_elementwise(
+            "v_pk_mul_f32 $0, $1, $2 op_sel_hi:[1,0]",
+            "=v,v,v",
+            [values, scale_bits],
+            dtype=gl.int64,
+            is_pure=True,
+            pack=1,
+        )
+        low = (values & 0xFFFFFFFF).to(gl.int32).to(gl.float32, bitcast=True)
+        high = (values >> 32).to(gl.int32).to(gl.float32, bitcast=True)
+        pair = gl.inline_asm_elementwise(
+            "v_cvt_pk_bf16_f32 $0, $1, $2",
+            "=v,v,v",
+            [low, high],
+            dtype=gl.int32,
+            is_pure=True,
+            pack=1,
+        )
+        values_bf16 = gl.inline_asm_elementwise(
+            "",
+            "=v,0,v",
+            [gl.join(pair, pair)],
+            dtype=gl.bfloat16,
+            is_pure=True,
+            pack=2,
+        )
+        return values_bf16.reshape((128, DIM))
     low = (values & 0xFFFFFFFF).to(gl.int32).to(gl.float32, bitcast=True)
     high = (values >> 32).to(gl.int32).to(gl.float32, bitcast=True)
     return gl.join(
@@ -73,9 +106,11 @@ def _decode_nvfp4_packed_rows(packed, scales, DIM: gl.constexpr):
 
 
 @gluon.jit
-def _load_nvfp4_rows(base, stride_row, DIM: gl.constexpr):
+def _load_nvfp4_rows(
+    base, stride_row, DIM: gl.constexpr, PACKED_CONVERSION: gl.constexpr
+):
     packed, scales = _load_nvfp4_packed_rows(base, stride_row, DIM)
-    return _decode_nvfp4_packed_rows(packed, scales, DIM)
+    return _decode_nvfp4_packed_rows(packed, scales, DIM, PACKED_CONVERSION)
 
 
 @gluon.jit(launch_metadata=_score_metadata, do_not_specialize=["decode_query_len"])
@@ -103,6 +138,7 @@ def gluon_msa_nvfp4_decode_scores_gfx950(
     INIT_BLOCKS: gl.constexpr,
     LOCAL_BLOCKS: gl.constexpr,
     REGISTER_PREFETCH: gl.constexpr,
+    PACKED_CONVERSION: gl.constexpr,
 ):
     request = gl.program_id(0).to(gl.int64)
     chunk = gl.program_id(1).to(gl.int64)
@@ -143,11 +179,16 @@ def gluon_msa_nvfp4_decode_scores_gfx950(
             )
         for block in range(first, last):
             if REGISTER_PREFETCH:
-                key = _decode_nvfp4_packed_rows(packed, scale_codes, DIM)
+                key = _decode_nvfp4_packed_rows(
+                    packed, scale_codes, DIM, PACKED_CONVERSION
+                )
             else:
                 page = gl.load(table + block).to(gl.int64)
                 key = _load_nvfp4_rows(
-                    index_k_cache + page * stride_k_page, stride_k_pos, DIM
+                    index_k_cache + page * stride_k_page,
+                    stride_k_pos,
+                    DIM,
+                    PACKED_CONVERSION,
                 )
             key = gl.convert_layout(key, operand_a)
             if REGISTER_PREFETCH:
@@ -203,6 +244,7 @@ def launch_gluon_msa_nvfp4_decode_scores_gfx950(
     local_blocks: int,
     chunks: int,
     register_prefetch: bool,
+    packed_conversion: bool,
 ) -> None:
     """Write visible FP32 block scores into caller-owned storage.
 
@@ -213,6 +255,8 @@ def launch_gluon_msa_nvfp4_decode_scores_gfx950(
     ``chunks`` and ``register_prefetch`` are explicit experiment settings,
     fixed across graph replay. Prefetch retains the next compressed page in
     registers; it does not allocate scratch storage or change score arithmetic.
+    ``packed_conversion`` selects paired FP32 multiply and BF16 rounding
+    instructions, preserving the scalar codec bit for bit.
     """
     if query.ndim != 3 or cache.ndim != 3 or scores.ndim != 3:
         raise ValueError("Query, cache and scores must be three-dimensional")
@@ -284,5 +328,6 @@ def launch_gluon_msa_nvfp4_decode_scores_gfx950(
         INIT_BLOCKS=init_blocks,
         LOCAL_BLOCKS=local_blocks,
         REGISTER_PREFETCH=register_prefetch,
+        PACKED_CONVERSION=packed_conversion,
         num_warps=4,
     )

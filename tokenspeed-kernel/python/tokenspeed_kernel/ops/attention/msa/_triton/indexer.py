@@ -556,6 +556,7 @@ def minimax_indexer(
                 local_blocks=int(local_blocks),
                 chunks=256,
                 register_prefetch=False,
+                packed_conversion=False,
             )
         elif _cutedsl_decode_score is not None and _cutedsl_decode_score_supported(
             index_q, cache_pages, decode_query_len, max_blocks

@@ -4721,3 +4721,13 @@ reference, including changed-input graph replay and cache offsets beyond
 64/128/256 splits at 8K, 128K and 256K context, using five alternating graph
 rounds over at least 512 MiB of rotating cache addresses. Extra registers may
 reduce occupancy; only measured improvements qualify for a serving trial.
+
+
+### NVFP4 index scorer packed conversion experiment
+
+An explicit `packed_conversion` setting uses `v_pk_mul_f32` to scale an
+E2M1 pair with its exact E4M3 scale and `v_cvt_pk_bf16_f32` to round the
+values into one packed BF16 register. It keeps the current cache bytes,
+causal masks and score math. The experiment compares every signed FP4 code
+and finite positive E4M3 scale bit for bit, plus graph replay and wide
+offsets. Serving keeps this setting disabled pending MI355X timing.

@@ -1,5 +1,5 @@
 name: MiniMax AMD validation
-run-name: MiniMax MI355X | NVFP4 prefetch vector loads
+run-name: MiniMax MI355X | NVFP4 packed conversion
 
 on:
   workflow_dispatch:
