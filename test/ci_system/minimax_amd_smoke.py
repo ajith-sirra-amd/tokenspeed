@@ -120,9 +120,9 @@ def scheduling_args(
 ) -> tuple[list[str], int, int]:
     """Return scheduler flags, sequence capacity and independent graph limit."""
     if server_settings == "sa_c16":
-        if validation != "agentic" or prefill_chunk_size != 32768:
+        if validation not in ("agentic", "profile") or prefill_chunk_size != 32768:
             raise ValueError(
-                "SA C16 settings require AgentX with prefill_chunk_size=32768"
+                "SA C16 settings require AgentX or profiling with prefill_chunk_size=32768"
             )
         return (
             [
@@ -299,6 +299,8 @@ def run_smoke(
         "agentic_paths": 1048576,
         "agentic": 1048576,
     }[validation]
+    if server_settings == "sa_c16":
+        context_limit = 1048576
     command = [
         "ts",
         "serve",

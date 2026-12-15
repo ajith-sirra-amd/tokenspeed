@@ -246,7 +246,7 @@ while kill -0 "$kernel_pid" 2>/dev/null; do
         date -u "+%Y-%m-%dT%H:%M:%SZ MiniMax $phase / $stage active"
         tail -n 8 "$log_file"
         if [[ "$stage" == tests ]]; then
-            rocm-smi --showuse --showmeminfo vram --json | tee -a "$result_dir/gpu-activity.jsonl"
+            rocm-smi --showuse --showmeminfo vram --showpower --showclocks --showtemp --json | tee -a "$result_dir/gpu-activity.jsonl"
             for suite_log in "$result_dir"/*.log; do
                 [[ "$suite_log" == "$log_file" || "$suite_log" == "$result_dir/setup.log" ]] && continue
                 tail -n 3 -v "$suite_log"

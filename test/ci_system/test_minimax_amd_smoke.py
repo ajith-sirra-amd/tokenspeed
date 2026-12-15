@@ -199,11 +199,12 @@ def test_sa_synthetic_cannot_qualify_accuracy(tmp_path, validation):
         )
 
 
-def test_sa_c16_separates_prefill_budget_from_graph_capture():
+@pytest.mark.parametrize("validation", ["agentic", "profile"])
+def test_sa_c16_separates_prefill_budget_from_graph_capture(validation):
     from test.ci_system.minimax_amd_smoke import execution_args, scheduling_args
 
     flags, capacity, graph_limit = scheduling_args(
-        validation="agentic", prefill_chunk_size=32768, server_settings="sa_c16"
+        validation=validation, prefill_chunk_size=32768, server_settings="sa_c16"
     )
     options = dict(zip(flags[::2], flags[1::2]))
     assert options["--chunked-prefill-size"] == "32768"

@@ -21,6 +21,7 @@
 """Only actual device kernel events can contribute to the profile summary."""
 
 import gzip
+import io
 import json
 import os
 import subprocess
@@ -31,11 +32,111 @@ import pytest
 from minimax_amd_profile import (
     check_profile_started,
     profile_step_budget,
+    read_completion_stream,
     read_trace,
+    require_pure_windows,
+    retain_stage_traces,
     runtime_inventory,
     summarize_forwards,
     summarize_kernels,
 )
+
+
+def test_stream_waits_for_text_and_retains_final_usage():
+    messages = [
+        {"id": "r1", "choices": [{"text": ""}]},
+        {"id": "r1", "choices": [{"text": "a"}]},
+        {"id": "r1", "choices": [{"text": "b"}]},
+        {
+            "id": "r1",
+            "choices": [],
+            "usage": {"prompt_tokens": 132096, "completion_tokens": 1024},
+        },
+    ]
+    stream = io.BytesIO(
+        b"\n".join(b"data: " + json.dumps(m).encode() for m in messages)
+        + b"\ndata: [DONE]\n"
+    )
+    signals = []
+    result = read_completion_stream(stream, first_token=lambda: signals.append("text"))
+    assert signals == ["text"]
+    assert result == {
+        "id": "r1",
+        "usage": {"prompt_tokens": 132096, "completion_tokens": 1024},
+    }
+
+
+@pytest.mark.parametrize("missing", ["text", "usage", "done"])
+def test_stream_rejects_incomplete_capture_requests(missing):
+    message = {
+        "id": "r1",
+        "choices": [{"text": "a"}],
+        "usage": {"prompt_tokens": 2, "completion_tokens": 1},
+    }
+    if missing == "text":
+        message["choices"] = []
+    if missing == "usage":
+        del message["usage"]
+    stream = io.BytesIO(
+        b"data: "
+        + json.dumps(message).encode()
+        + (b"\n" if missing == "done" else b"\ndata: [DONE]\n")
+    )
+    with pytest.raises(ValueError, match="missing generated text, usage, or DONE"):
+        read_completion_stream(stream, first_token=lambda: None)
+
+
+def test_capture_copy_preserves_raw_trace_and_explicit_window(tmp_path):
+    source = tmp_path / "capture"
+    source.mkdir()
+    path = source / "123-TP0.proton.chrome_trace"
+    path.write_text('{"traceEvents": []}')
+    destination = tmp_path / "traces"
+    retain_stage_traces(source, destination, stage="DECODE")
+    assert (
+        path.read_bytes()
+        == (destination / "123-TP0-DECODE.proton.chrome_trace").read_bytes()
+    )
+
+
+@pytest.mark.parametrize(
+    "stage,mode,extends",
+    [("EXTEND", "DECODE", 0), ("DECODE", "EXTEND", 4), ("DECODE", "MIXED", 1)],
+)
+def test_profile_rejects_interleaved_batches(stage, mode, extends):
+    report = {
+        "captures": [
+            {
+                "stage": stage,
+                "forwards": [
+                    {"mode": mode, "num_extends": extends, "scheduled_requests": 4}
+                ],
+            }
+        ]
+    }
+    with pytest.raises(ValueError, match="Interleaved batch"):
+        require_pure_windows(report)
+
+
+def test_profile_accepts_pure_prefill_and_decode_windows():
+    require_pure_windows(
+        {
+            "captures": [
+                {
+                    "stage": "EXTEND",
+                    "forwards": [
+                        {"mode": "EXTEND", "num_extends": 4, "scheduled_requests": 4}
+                    ],
+                },
+                {
+                    "stage": "DECODE",
+                    "forwards": [
+                        {"mode": "DECODE", "num_extends": 0, "scheduled_requests": 16}
+                    ],
+                },
+            ]
+        }
+    )
 
 
 @pytest.mark.parametrize(
