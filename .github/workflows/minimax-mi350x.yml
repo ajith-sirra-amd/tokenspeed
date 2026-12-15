@@ -1,5 +1,5 @@
 name: MiniMax AMD validation
-run-name: MiniMax MI355X | NVFP4 MFMA lane layout
+run-name: MiniMax MI355X | NVFP4 wave occupancy
 
 on:
   workflow_dispatch:

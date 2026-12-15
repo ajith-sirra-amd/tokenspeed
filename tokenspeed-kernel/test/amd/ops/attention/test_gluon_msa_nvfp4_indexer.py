@@ -95,9 +95,10 @@ def decode_rows(
 
 @pytest.mark.parametrize("packed_conversion", [False, True])
 @pytest.mark.parametrize("direct_layout", [False, True])
+@pytest.mark.parametrize("num_warps", [4, 8])
 @pytest.mark.parametrize("dim", [64, 128, 256])
 def test_native_codec_matches_every_finite_positive_scale_and_signed_fp4(
-    dim, packed_conversion, direct_layout
+    dim, packed_conversion, direct_layout, num_warps
 ):
     # Each row covers every FP4 code in both nibbles, in opposite order.
     # Rows cover all positive finite E4M3 scales, including subnormals.
@@ -114,7 +115,7 @@ def test_native_codec_matches_every_finite_positive_scale_and_signed_fp4(
         DIM=dim,
         PACKED_CONVERSION=packed_conversion,
         DIRECT_LAYOUT=direct_layout,
-        num_warps=4,
+        num_warps=num_warps,
     )
     assert torch.equal(
         got.view(torch.int16), decode_torch(packed, dim).view(torch.int16)
@@ -160,6 +161,7 @@ def reference(query, cache, table, lens, width, scale, initial, local):
 @pytest.mark.parametrize("register_prefetch", [False, True])
 @pytest.mark.parametrize("packed_conversion", [False, True])
 @pytest.mark.parametrize("direct_layout", [False, True])
+@pytest.mark.parametrize("num_warps", [4, 8])
 def test_scores_match_reference_and_changed_length_graph(
     width,
     heads,
@@ -169,6 +171,7 @@ def test_scores_match_reference_and_changed_length_graph(
     register_prefetch,
     packed_conversion,
     direct_layout,
+    num_warps,
 ):
     query, cache, scores, table, lens = make_inputs(2, width, heads, dim, 7)
     scale = dim**-0.5
@@ -188,6 +191,7 @@ def test_scores_match_reference_and_changed_length_graph(
             register_prefetch=register_prefetch,
             packed_conversion=packed_conversion,
             direct_layout=direct_layout,
+            num_warps=num_warps,
         )
 
     # Warmup covers the compile; the launch contract remains unchanged during
@@ -214,8 +218,9 @@ def test_scores_match_reference_and_changed_length_graph(
 @pytest.mark.parametrize("register_prefetch", [False, True])
 @pytest.mark.parametrize("packed_conversion", [False, True])
 @pytest.mark.parametrize("direct_layout", [False, True])
+@pytest.mark.parametrize("num_warps", [4, 8])
 def test_cache_page_offset_exceeds_two_gibibytes(
-    register_prefetch, packed_conversion, direct_layout
+    register_prefetch, packed_conversion, direct_layout, num_warps
 ):
     dim, stride = 128, 128 * 72
     last = (2**31 + stride - 1) // stride
@@ -240,5 +245,6 @@ def test_cache_page_offset_exceeds_two_gibibytes(
         register_prefetch=register_prefetch,
         packed_conversion=packed_conversion,
         direct_layout=direct_layout,
+        num_warps=num_warps,
     )
     torch.testing.assert_close(scores, torch.full_like(scores, 128.0), rtol=0, atol=0)

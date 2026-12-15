@@ -48,9 +48,13 @@ def _load_nvfp4_packed_rows(
     # Match each lane's eight expanded BF16 values to the MFMA A operand.
     # This trades the old coalescing pattern for less cross-lane data movement.
     if DIRECT_LAYOUT:
-        layout: gl.constexpr = gl.BlockedLayout([1, 4], [16, 4], [4, 1], [1, 0])
+        layout: gl.constexpr = gl.BlockedLayout(
+            [1, 4], [16, 4], [gl.num_warps(), 1], [1, 0]
+        )
     else:
-        layout: gl.constexpr = gl.BlockedLayout([1, 4], [4, 16], [4, 1], [1, 0])
+        layout: gl.constexpr = gl.BlockedLayout(
+            [1, 4], [4, 16], [gl.num_warps(), 1], [1, 0]
+        )
     rows = gl.arange(0, 128, layout=gl.SliceLayout(1, layout)).to(gl.int64)
     pairs = gl.arange(0, DIM // 2, layout=gl.SliceLayout(0, layout))
     packed = gl.load(base + rows[:, None] * stride_row + pairs[None, :])
@@ -155,7 +159,10 @@ def gluon_msa_nvfp4_decode_scores_gfx950(
     request = gl.program_id(0).to(gl.int64)
     chunk = gl.program_id(1).to(gl.int64)
     mma: gl.constexpr = gl.amd.AMDMFMALayout(
-        version=4, instr_shape=[16, 16, 32], transposed=True, warps_per_cta=[4, 1]
+        version=4,
+        instr_shape=[16, 16, 32],
+        transposed=True,
+        warps_per_cta=[gl.num_warps(), 1],
     )
     operand_a: gl.constexpr = gl.DotOperandLayout(0, mma, 8)
     operand_b: gl.constexpr = gl.DotOperandLayout(1, mma, 8)
@@ -265,6 +272,7 @@ def launch_gluon_msa_nvfp4_decode_scores_gfx950(
     register_prefetch: bool,
     packed_conversion: bool,
     direct_layout: bool,
+    num_warps: int,
 ) -> None:
     """Write visible FP32 block scores into caller-owned storage.
 
@@ -278,7 +286,8 @@ def launch_gluon_msa_nvfp4_decode_scores_gfx950(
     ``packed_conversion`` selects paired FP32 multiply and BF16 rounding
     instructions, preserving the scalar codec bit for bit.
     ``direct_layout`` loads row/channel groups in the MFMA lane order; the
-    cache storage and scoring arithmetic are unchanged.
+    cache storage and scoring arithmetic are unchanged. ``num_warps`` selects
+    four or eight waves per CTA to measure register use against parallelism.
     """
     if query.ndim != 3 or cache.ndim != 3 or scores.ndim != 3:
         raise ValueError("Query, cache and scores must be three-dimensional")
@@ -319,6 +328,8 @@ def launch_gluon_msa_nvfp4_decode_scores_gfx950(
         torch.int64,
     ):
         raise ValueError("Page table and lengths must use integer storage")
+    if num_warps not in (4, 8):
+        raise ValueError("The launch experiment supports four or eight waves")
     if chunks <= 0 or init_blocks < 0 or local_blocks < 0:
         raise ValueError(
             "Chunks must be positive; forced block counts must be nonnegative"
@@ -352,5 +363,5 @@ def launch_gluon_msa_nvfp4_decode_scores_gfx950(
         REGISTER_PREFETCH=register_prefetch,
         PACKED_CONVERSION=packed_conversion,
         DIRECT_LAYOUT=direct_layout,
-        num_warps=4,
+        num_warps=num_warps,
     )

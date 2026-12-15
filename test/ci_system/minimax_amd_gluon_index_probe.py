@@ -18,7 +18,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Compare MFMA lane ordering with the validated native NVFP4 decode scorer.
+"""Compare wave count and MFMA lane ordering with the validated native NVFP4 decode scorer.
 
 One GPU, identical quantized cache bytes, five alternating graph timing rounds,
 and at least 512 MiB of rotating cache addresses. This is not serving TPS.
@@ -80,10 +80,10 @@ def run_case(context, batch):
     lens = torch.full((batch,), context, dtype=torch.int32, device="cuda")
     configs = [
         ("baseline", 256),
-        ("packed", 256),
-        ("direct", 128),
+        ("baseline8", 256),
         ("direct", 256),
-        ("direct_packed", 256),
+        ("direct8", 128),
+        ("direct8", 256),
     ]
     scores = {
         c: torch.full((batch * width, heads, pages), -torch.inf, device="cuda")
@@ -104,8 +104,9 @@ def run_case(context, batch):
             local_blocks=1,
             chunks=chunks,
             register_prefetch=False,
-            packed_conversion=backend in ("packed", "direct_packed"),
-            direct_layout=backend in ("direct", "direct_packed"),
+            packed_conversion=False,
+            direct_layout=backend in ("direct", "direct8"),
+            num_warps=8 if backend.endswith("8") else 4,
         )
 
     # Compare real scores before timing. CPU reference, codec and graph edge

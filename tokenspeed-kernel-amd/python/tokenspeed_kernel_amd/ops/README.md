@@ -4741,3 +4741,12 @@ order. This changes GPU lane ownership, not the cache format. Timing and
 assembly capture test whether fewer layout-conversion instructions outweigh
 the different memory coalescing. Both scalar and packed conversion are
 checked against the same reference. Serving leaves the setting disabled.
+
+
+### NVFP4 index scorer wave-count experiment
+
+The explicit `num_warps` setting compares four and eight waves per CTA with
+the same 128-row page. Eight waves give each thread fewer decoded values
+to hold, trading register use for more waves and duplicated query work.
+The probe measures both lane layouts, validates all codec/graph/wide-offset
+cases, and records assembly. Serving retains its validated four-wave launch.

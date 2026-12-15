@@ -276,10 +276,10 @@ def main() -> None:
                     int(s.attrib.get("tests", 0)) - int(s.attrib.get("skipped", 0))
                     for s in suites.iter("testsuite")
                 )
-                < 100
+                < 200
             ):
                 raise RuntimeError(
-                    "The Gluon index probe requires all 100 GPU tests to execute"
+                    "The Gluon index probe requires all 200 GPU tests to execute"
                 )
             subprocess.run(
                 [
