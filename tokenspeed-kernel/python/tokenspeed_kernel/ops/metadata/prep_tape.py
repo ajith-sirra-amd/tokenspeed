@@ -25,7 +25,7 @@ before every replay. Recorded eagerly that is a chain of tiny fills, copies
 and gathers -- tens of kernel launches for a few kilobytes. A
 :class:`PrepTape` records that chain ONCE against the persistent buffers
 (pointers never change across replays) and then executes it each step with
-one small H2D register upload plus one interpreter launch per stage. Operations
+an H2D upload when registers change plus one interpreter launch per stage. Operations
 within a stage run independently; call :meth:`PrepTape.barrier` between
 operations that have a memory dependency.
 
@@ -122,9 +122,13 @@ class PrepTape:
         self._keepalive: list[torch.Tensor] = []
         self._descs: torch.Tensor | tuple[torch.Tensor, ...] | None = None
         self._regs_dev = torch.zeros(32, dtype=torch.int64, device=self._device)
-        # Sticky register values live here; the host block the async copy reads
-        # from is allocated per run (see run()).
+        # Sticky register values live here; uploads use fresh event-fenced
+        # host storage. Equal values can reuse the last stream-ordered upload.
         self._regs_host = torch.zeros(32, dtype=torch.int64)
+        self._register_values = [0] * 32
+        self._register_stream: int | None = None
+        self._register_upload_valid = False
+        self._register_capture_seen = False
 
     # -- recording ---------------------------------------------------------
 
@@ -286,8 +290,15 @@ class PrepTape:
     def run(self, regs: dict) -> None:
         """Execute the tape with this step's register values.
 
-        Uses one pinned write and async H2D upload. Operations in a stage run
-        in one parallel kernel launch; explicit barriers add ordered launches.
+        Uploads changed registers using fresh pinned storage. On an ordered
+        CUDA/HIP stream, unchanged registers reuse the existing device copy.
+        The operations still execute: their buffers may have changed since
+        the previous run. Explicit barriers add ordered launches.
+
+        Once a tape is captured, disable register reuse for its lifetime:
+        replay can overwrite the device registers without calling run().
+        Calls on different streams retain the original upload behavior;
+        callers must order uses of the tape's shared buffers as before.
 
         The staging block is allocated per call and never reused directly. A
         caller dispatches step N+1 before step N commits, so a persistent
@@ -301,9 +312,30 @@ class PrepTape:
 
         if self._descs is None:
             raise RuntimeError("finalize() the tape before run()")
+        changed = False
         for k, v in regs.items():
-            self._regs_host[int(k)] = v.data_ptr() if isinstance(v, torch.Tensor) else v
-        staging = torch.empty(32, dtype=torch.int64, pin_memory=True)
-        staging.copy_(self._regs_host)
-        self._regs_dev.copy_(staging, non_blocking=True)
+            slot = int(k)
+            value = v.data_ptr() if isinstance(v, torch.Tensor) else v
+            if self._register_values[slot] != value:
+                self._regs_host[slot] = value
+                self._register_values[slot] = value
+                changed = True
+        stream = None
+        if self._device.type == "cuda":
+            with torch.cuda.device(self._regs_dev.device):
+                stream = torch.cuda.current_stream().cuda_stream
+                self._register_capture_seen |= torch.cuda.is_current_stream_capturing()
+        reuse_registers = (
+            stream is not None
+            and self._register_upload_valid
+            and not self._register_capture_seen
+            and not changed
+            and stream == self._register_stream
+        )
+        if not reuse_registers:
+            staging = torch.empty(32, dtype=torch.int64, pin_memory=True)
+            staging.copy_(self._regs_host)
+            self._regs_dev.copy_(staging, non_blocking=True)
+            self._register_stream = stream
+            self._register_upload_valid = True
         run_tape(self._descs, self._regs_dev)

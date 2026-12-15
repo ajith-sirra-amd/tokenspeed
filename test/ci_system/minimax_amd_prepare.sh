@@ -22,8 +22,8 @@
 
 # The CPU-only download survives GPU jobs, which publish results promptly.
 set -euo pipefail
-phase=${1:?Pass prepare, kernels, conversion, stack, experts, runtime, smoke, accuracy, benchmark, paths, profile, long_context, agentic_paths, agentic, gemm_check, gemm_tune, or index_check}
-[[ "$phase" == prepare || "$phase" == kernels || "$phase" == conversion || "$phase" == stack || "$phase" == experts || "$phase" == runtime || "$phase" == smoke || "$phase" == accuracy || "$phase" == benchmark || "$phase" == paths || "$phase" == profile || "$phase" == long_context || "$phase" == agentic_paths || "$phase" == agentic || "$phase" == gemm_check || "$phase" == gemm_tune || "$phase" == index_check ]]
+phase=${1:?Pass prepare, kernels, conversion, stack, experts, runtime, smoke, accuracy, benchmark, paths, profile, long_context, agentic_paths, agentic, gemm_check, gemm_tune, index_check, or metadata_cache_check}
+[[ "$phase" == prepare || "$phase" == kernels || "$phase" == conversion || "$phase" == stack || "$phase" == experts || "$phase" == runtime || "$phase" == smoke || "$phase" == accuracy || "$phase" == benchmark || "$phase" == paths || "$phase" == profile || "$phase" == long_context || "$phase" == agentic_paths || "$phase" == agentic || "$phase" == gemm_check || "$phase" == gemm_tune || "$phase" == index_check || "$phase" == metadata_cache_check ]]
 stage=${2:?Pass setup or tests}
 [[ "$stage" == setup || "$stage" == tests ]]
 result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID"

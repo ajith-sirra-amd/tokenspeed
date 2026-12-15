@@ -1,5 +1,5 @@
 name: MiniMax AMD validation
-run-name: MiniMax MI355X | ${{ inputs.phase }} TP${{ inputs.tp }} C${{ inputs.agentic_concurrency }} | Gluon index
+run-name: MiniMax MI355X | ${{ inputs.phase }} TP${{ inputs.tp }} C${{ inputs.agentic_concurrency }} | metadata cache
 
 on:
   workflow_dispatch:
@@ -25,7 +25,7 @@ on:
         required: true
         default: prepare
         type: choice
-        options: [inventory, download, prepare, kernels, conversion, stack, experts, runtime, smoke, accuracy, benchmark, paths, profile, long_context, agentic_paths, agentic, gemm_check, gemm_tune, index_check, profiler_probe]
+        options: [inventory, download, prepare, kernels, conversion, stack, experts, runtime, smoke, accuracy, benchmark, paths, profile, long_context, agentic_paths, agentic, gemm_check, gemm_tune, index_check, metadata_cache_check, profiler_probe]
       image:
         description: Image reference for validation (pulled if absent; use a digest to pin)
         required: true

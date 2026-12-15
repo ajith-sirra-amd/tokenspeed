@@ -186,6 +186,7 @@ def main() -> None:
             "gemm_check",
             "gemm_tune",
             "index_check",
+            "metadata_cache_check",
         ),
         required=True,
     )
@@ -295,6 +296,16 @@ def main() -> None:
                 check=True,
                 timeout=1200,
             )
+        return
+    if args.phase == "metadata_cache_check":
+        results = run_lane(
+            eligible[0],
+            [("prep-register-cache", ["ops/metadata/test_prep_tape.py"])],
+            args.output,
+        )
+        (args.output / "kernel-results.json").write_text(json.dumps(results, indent=2))
+        if not all(result["success"] for result in results):
+            raise RuntimeError("Metadata register-cache checks failed")
         return
     if args.phase in ("gemm_check", "gemm_tune"):
         mode = "check" if args.phase == "gemm_check" else "tune"
@@ -440,6 +451,7 @@ def main() -> None:
         # Both kernel changes must pass their direct regressions before the
         # combined implementation reaches full-model serving checks.
         suites += [
+            ("prep-register-cache", ["ops/metadata/test_prep_tape.py"]),
             (
                 "msa-serving",
                 ["ops/test_attention_msa.py", "-k", "prefill_and_decode or qlen4"],

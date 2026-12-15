@@ -155,3 +155,134 @@ def test_filltail_rejects_a_width_it_cannot_address():
     tape = PrepTape("cuda")
     with pytest.raises(TypeError):
         tape.filltail(torch.zeros(4, dtype=torch.int16, device="cuda"), Reg.BS, 4, 0)
+
+
+def test_same_registers_still_execute_padding_after_buffers_change():
+    dst = torch.zeros(64, dtype=torch.int64, device="cuda")
+    tape = PrepTape("cuda")
+    tape.filltail(dst, Reg.BS, 64, Reg.USER0)
+    tape.finalize()
+    for live in (16, 16, 32, 32, 1, 1, 64, 16):
+        dst.fill_(99)
+        tape.run({Reg.BS: live, Reg.USER0: 1 << 40})
+        assert dst.tolist() == [99] * live + [1 << 40] * (64 - live)
+
+
+def test_cached_registers_keep_omitted_values_and_refresh_changed_pointers():
+    rows = [
+        torch.tensor([[0, i], [i + 1, i + 2]], device="cuda", dtype=torch.int32)
+        for i in (7, 20)
+    ]
+    state_in = torch.empty(2, device="cuda", dtype=torch.int32)
+    state_out = torch.empty_like(state_in)
+    tape = PrepTape("cuda")
+    tape.state_pages(state_in, state_out, Reg.PTR0, Reg.BS, Reg.USER0)
+    tape.finalize()
+    tape.run({Reg.BS: 2, Reg.USER0: 2, Reg.PTR0: rows[0]})
+    for source in (rows[0], rows[1], rows[1], rows[0]):
+        state_in.fill_(-999)
+        state_out.fill_(-999)
+        tape.run({Reg.PTR0: source})
+        assert torch.equal(
+            state_in, torch.where(source[:, 0] > 0, source[:, 0], source[:, 1])
+        )
+        assert torch.equal(state_out, source[:, 1])
+
+
+def test_register_cache_preserves_ordered_stream_switches():
+    dst = torch.empty(64, device="cuda", dtype=torch.int32)
+    tape = PrepTape("cuda")
+    tape.filltail(dst, Reg.BS, 64, -1)
+    tape.finalize()
+    previous = torch.cuda.current_stream()
+    streams = [torch.cuda.Stream(), torch.cuda.Stream()]
+    for index, live in enumerate((8, 8, 16, 16, 8, 8)):
+        stream = streams[index % 2]
+        stream.wait_stream(previous)
+        with torch.cuda.stream(stream):
+            dst.fill_(7)
+            tape.run({Reg.BS: live})
+        stream.synchronize()
+        assert dst.tolist() == [7] * live + [-1] * (64 - live)
+        previous = stream
+
+
+def test_graph_replay_cannot_leave_a_stale_register_cache():
+    dst = torch.empty(64, device="cuda", dtype=torch.int32)
+    tape = PrepTape("cuda")
+    tape.filltail(dst, Reg.BS, 64, -1)
+    tape.finalize()
+    stream = torch.cuda.Stream()
+    stream.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(stream):
+        tape.run({Reg.BS: 8})
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph, stream=stream):
+            tape.run({Reg.BS: 8})
+        for _ in range(3):
+            dst.fill_(7)
+            tape.run({Reg.BS: 16})
+            graph.replay()  # Writes eight to the GPU without calling run().
+            dst.fill_(7)
+            tape.run({Reg.BS: 16})
+    stream.synchronize()
+    assert dst.tolist() == [7] * 16 + [-1] * 48
+
+
+def test_register_cache_does_not_specialize_changed_counts():
+    from tokenspeed_kernel.ops.metadata.triton_tape import _prep_tape_kernel
+    from utils import assert_no_triton_compile
+
+    dst = torch.empty(128, device="cuda", dtype=torch.int32)
+    tape = PrepTape("cuda")
+    tape.filltail(dst, Reg.BS, 128, -1)
+    tape.finalize()
+    tape.run({Reg.BS: 8})
+    with assert_no_triton_compile(_prep_tape_kernel):
+        for live in (1, 1, 17, 17, 33, 65, 96, 128, 8):
+            dst.fill_(7)
+            tape.run({Reg.BS: live})
+            assert dst.tolist() == [7] * live + [-1] * (128 - live)
+
+
+def _register_cache_release_resume():
+    import gc
+
+    from torch_memory_saver import TorchMemorySaver
+
+    saver = TorchMemorySaver()
+    with saver.region(tag="weights", enable_cpu_backup=True):
+        dst = torch.empty(64, device="cuda", dtype=torch.int64)
+        tape = PrepTape("cuda")
+        tape.filltail(dst, Reg.BS, 64, -7)
+        tape.finalize()
+    tape.run({Reg.BS: 16})
+    pointers = [dst.data_ptr(), tape._regs_dev.data_ptr()]
+    for _ in range(3):
+        gc.collect()
+        torch.cuda.synchronize()
+        torch.cuda.empty_cache()
+        saver.pause(tag="weights")
+        torch.cuda.empty_cache()
+        ordinary = sum(
+            item["total_size"]
+            for item in torch.cuda.memory_snapshot()
+            if item["device"] == torch.cuda.current_device()
+            and tuple(item["segment_pool_id"]) == (0, 0)
+        )
+        assert ordinary == 0
+        saver.resume(tag="weights")
+        assert [dst.data_ptr(), tape._regs_dev.data_ptr()] == pointers
+        dst.fill_(99)
+        tape.run({Reg.BS: 16})
+        assert dst.tolist() == [99] * 16 + [-7] * 48
+
+
+def test_cached_registers_survive_memory_release_resume():
+    import subprocess
+    import sys
+
+    saver = pytest.importorskip("torch_memory_saver")
+    source = f"import runpy; runpy.run_path({__file__!r})['_register_cache_release_resume']()"
+    with saver.configure_subprocess():
+        subprocess.run([sys.executable, "-c", source], check=True, timeout=120)

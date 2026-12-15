@@ -85,3 +85,17 @@ keeping page holes and padded requests zero. Positions and physical-slot
 arithmetic use int64; destinations retain their existing integer dtypes and
 storage addresses. Query width changes the columns gathered for each row and
 does not introduce per-request Python work.
+
+### Reusing prep-tape register uploads
+
+`PrepTape` retains its small register vector on the device. Ordered CUDA/HIP
+calls with unchanged register values reuse that upload; all recorded operations
+still execute, including padding resets after a forward dirties the buffers.
+Changed scalar values, changed pointers and stream switches trigger a fresh,
+event-fenced pinned upload. Omitted registers retain their existing values.
+
+A tape that has participated in graph capture always uploads on subsequent
+calls: graph replay can write old device registers without executing Python.
+The cached state adds no GPU allocation and the existing register tensor stays
+in its owner's memory-saver region. Callers must still order uses of the tape's
+shared buffers across streams. Other device types retain an upload each call.

@@ -1,5 +1,25 @@
 # MiniMax AMD execution diagnostics
 
+## Padding-register upload cache experiment
+
+The `[32]` int64 H2D copy in the four-rank decode trace maps to
+`PrepTape.run`: input padding uploads BS and TOKENS even while both values
+remain unchanged. Row-slot metadata `[3,32]` is a separate upload and is not
+skipped. This candidate retains register contents between ordered calls,
+while executing every padding operation on every forward. It disables reuse
+after graph capture and refreshes on scalar/pointer changes or stream switches.
+The GPU phase exercises repeated counts, shrinking/growing batches, sticky
+registers, pointer changes, streams, graph replay and compilation reuse.
+The benchmark phase runs these checks before a full-model baseline/candidate/
+baseline comparison with the SA C16 server settings and identical fully warmed
+C4/C8/C16 prompts (132096 input, 1024 output, five waves per phase). The control
+retains the new host fields but always performs the original pinned upload.
+`ts reload-forward` patches the tracked PrepTape module and recaptures graphs.
+The control invalidates the upload cache and keeps its host mirror current,
+so the transition to the candidate cannot reuse stale register values.
+Source is restored at exit; the enclosing harness stops the server.
+Serving throughput is unmeasured. Open PR search for PrepTape found no match.
+
 ## Native Gluon index serving candidate
 
 `minimax-mi355x-gluon-index-serving` enables the qualified scorer only for
