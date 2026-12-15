@@ -199,7 +199,7 @@ def test_sa_synthetic_cannot_qualify_accuracy(tmp_path, validation):
         )
 
 
-@pytest.mark.parametrize("validation", ["agentic", "profile"])
+@pytest.mark.parametrize("validation", ["agentic", "profile", "benchmark"])
 def test_sa_c16_separates_prefill_budget_from_graph_capture(validation):
     from test.ci_system.minimax_amd_smoke import execution_args, scheduling_args
 
@@ -220,7 +220,9 @@ def test_sa_c16_separates_prefill_budget_from_graph_capture(validation):
     assert graphs[graphs.index("--max-cudagraph-capture-size") + 1] == "32"
 
 
-@pytest.mark.parametrize("validation,chunk", [("benchmark", 32768), ("agentic", 2048)])
+@pytest.mark.parametrize(
+    "validation,chunk", [("accuracy", 32768), ("agentic", 2048), ("benchmark", 2048)]
+)
 def test_sa_c16_rejects_conflicting_workload_or_prefill(validation, chunk):
     from test.ci_system.minimax_amd_smoke import scheduling_args
 

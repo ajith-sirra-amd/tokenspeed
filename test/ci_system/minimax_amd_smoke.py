@@ -120,9 +120,12 @@ def scheduling_args(
 ) -> tuple[list[str], int, int]:
     """Return scheduler flags, sequence capacity and independent graph limit."""
     if server_settings == "sa_c16":
-        if validation not in ("agentic", "profile") or prefill_chunk_size != 32768:
+        if (
+            validation not in ("agentic", "profile", "benchmark")
+            or prefill_chunk_size != 32768
+        ):
             raise ValueError(
-                "SA C16 settings require AgentX or profiling with prefill_chunk_size=32768"
+                "SA C16 settings require AgentX, profiling or benchmarking with prefill_chunk_size=32768"
             )
         return (
             [
