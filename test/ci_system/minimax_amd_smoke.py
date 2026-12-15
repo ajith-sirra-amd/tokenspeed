@@ -527,17 +527,11 @@ def run_smoke(
                 else:
                     check_chat_answer(result["response"], result["expected"])
             if validation == "benchmark":
-                from test.ci_system.minimax_amd_benchmark import benchmark_server
-
-                benchmark_server(
-                    base,
-                    output,
-                    snapshot,
-                    hardware=os.environ["MINIMAX_HARDWARE"],
-                    concurrencies=benchmark_concurrencies,
-                    execution_mode=execution_mode,
-                    tp=tp,
+                from test.ci_system.minimax_amd_gemm128_serving_ab import (
+                    run_gemm128_serving_ab,
                 )
+
+                run_gemm128_serving_ab(base, output, snapshot, tp=tp)
             if validation == "paths":
                 from test.ci_system.minimax_amd_paths import validate_server_paths
 

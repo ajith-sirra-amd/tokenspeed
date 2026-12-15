@@ -38,6 +38,23 @@ rounds and at least 512 MiB of rotating weights. M64 is an unchanged control.
 A kernel win requires an unprofiled serving comparison before any throughput
 claim. These experiments remain separate from public PR branches.
 
+## M128 serving qualification
+
+The fork-only `benchmark` phase on this branch runs baseline/candidate/baseline
+in one TP4 server with no active profiler. It restores the three parent M128
+heuristics, applies the candidate table, then restores the heuristics again.
+Each phase reloads the tracked Gluon registry module and recaptures graphs;
+the AMD implementation package itself is outside the runtime source tracker.
+Every rank logs its actual selected configurations. The source is restored
+in `finally`, and the enclosing harness stops the server on success or failure.
+
+Five fully warmed 132096-input/1024-output waves per C4/C8/C16 phase retain
+all individual timings, token counts and prefix metrics. C4/C8 are controls
+because the changed bucket covers 65–128 target rows. Host NUMA placement is
+recorded outside timed waves. A serving gain must exceed baseline drift and
+must reproduce before another AgentX comparison. Synthetic acceptance does
+not establish accuracy; this is a controlled throughput qualification.
+
 ## Native Gluon index serving candidate
 
 `minimax-mi355x-gluon-index-serving` enables the qualified scorer only for
