@@ -253,15 +253,15 @@ def main() -> None:
             HIP_VISIBLE_DEVICES="0",
             CUDA_VISIBLE_DEVICES="0",
         )
-        with (args.output / "gluon-index-check.log").open("w") as log:
+        with (args.output / "gluon-quant-tiles-check.log").open("w") as log:
             subprocess.run(
                 [
                     sys.executable,
                     "-m",
                     "pytest",
                     "-q",
-                    "amd/ops/attention/test_gluon_msa_nvfp4_indexer.py",
-                    "--junitxml=" + str(args.output / "gluon-index-check.xml"),
+                    "amd/gfx950/ops/test_quantize_fp8_group32_tiles_gfx950.py",
+                    "--junitxml=" + str(args.output / "gluon-quant-tiles-check.xml"),
                 ],
                 cwd=ROOT,
                 env=environment,
@@ -270,24 +270,24 @@ def main() -> None:
                 check=True,
                 timeout=600,
             )
-            suites = ET.parse(args.output / "gluon-index-check.xml").getroot()
+            suites = ET.parse(args.output / "gluon-quant-tiles-check.xml").getroot()
             if (
                 sum(
                     int(s.attrib.get("tests", 0)) - int(s.attrib.get("skipped", 0))
                     for s in suites.iter("testsuite")
                 )
-                < 14
+                < 98
             ):
                 raise RuntimeError(
-                    "The Gluon index probe requires all 14 GPU tests to execute"
+                    "The Gluon quantization probe requires all 98 GPU tests to execute"
                 )
             subprocess.run(
                 [
                     sys.executable,
                     "-m",
-                    "test.ci_system.minimax_amd_gluon_index_probe",
+                    "test.ci_system.minimax_amd_quant_tiles_probe",
                     "--output",
-                    str(args.output / "gluon-index-probe.json"),
+                    str(args.output / "gluon-quant-tiles-probe.json"),
                 ],
                 env=environment,
                 stdout=log,

@@ -4703,3 +4703,21 @@ a fixed grid qualified at 8K/128K context and one/eight/sixteen requests. The fo
 batches, changed-input graph replay, and byte offsets beyond 2 GiB before
 comparing against the portable scorer with rotating cache addresses.
 Kernel timing is not AgentX throughput.
+
+
+## Experimental gfx950 group-32 quantization launch tiles
+
+The current gfx950 launcher uses 256 groups and four waves per CTA for every
+batch. At 32 rows and 6144 channels this launches only 24 CTAs, fewer than
+the device has compute units. A fork-only probe tests 16/32/64/128/256 groups
+and one/two/four waves using the existing kernel, without changing rounding,
+scale codes, value storage or serving selection. The repeated MiniMax TP4
+projection input widths are 6144, 2048 and 768.
+
+The branch's `index_check` phase checks every candidate against the portable
+Triton kernel, including extreme scales, strided inputs, output guards, changed
+inputs during graph replay and stable JIT specialization. Five alternating
+CUDA-graph timing rounds then cover small decode and large prefill row counts.
+These are hot-buffer, single-GPU operation times. Any adaptive serving policy
+must preserve the general shape contract, warm its finite launch configurations,
+and establish an unprofiled full-model improvement separately.

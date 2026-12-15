@@ -1,5 +1,5 @@
 name: MiniMax AMD validation
-run-name: MiniMax MI355X | ${{ inputs.phase }} TP${{ inputs.tp }} C${{ inputs.agentic_concurrency }} | Gluon index
+run-name: MiniMax MI355X | FP8 quantization tile tuning
 
 on:
   workflow_dispatch:
