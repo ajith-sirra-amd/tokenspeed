@@ -304,6 +304,19 @@ def main() -> None:
             HIP_VISIBLE_DEVICES="0",
             CUDA_VISIBLE_DEVICES="0",
         )
+        results = run_lane(
+            eligible[0],
+            [
+                (
+                    "mxfp8-decode",
+                    ["amd/gfx950/ops/gemm/test_gluon_mxfp8_decode_gfx950.py"],
+                )
+            ],
+            args.output,
+        )
+        (args.output / "kernel-results.json").write_text(json.dumps(results, indent=2))
+        if not all(result["success"] for result in results):
+            raise RuntimeError("Decode GEMM correctness must pass before timing")
         with (args.output / "gemm-probe.log").open("w") as log:
             subprocess.run(
                 [
@@ -318,6 +331,9 @@ def main() -> None:
                     "512",
                     "--rounds",
                     "5",
+                    "--rows",
+                    "64",
+                    "128",
                     "--output",
                     str(args.output / "gemm-results.json"),
                 ],

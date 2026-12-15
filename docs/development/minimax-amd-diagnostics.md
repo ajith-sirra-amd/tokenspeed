@@ -1,5 +1,43 @@
 # MiniMax AMD execution diagnostics
 
+## Host waiting and dense projection review
+
+The serving control is `4fd3c342f481047784d69d50a9f56ca1897e8625`.
+The decode profile assigns 47.27% of summed kernel duration to the fused
+Iris collective and 13.55% to dense MXFP8. Collective duration includes
+waiting: most calls are short, with millisecond outliers near forward
+boundaries. It is not a directly recoverable fraction of serving time.
+
+The host trace contains repeated millisecond `aten::copy_` spans, including
+the `[3,32]` row-slot upload from `InputBuffers._stage_row_slots`. That
+upload already uses a fresh pinned allocation and `non_blocking=True`.
+MSA target metadata copies sequence lengths and page tables into persistent
+device buffers; the block drafter broadcasts its table into seven positions.
+Caching must preserve page changes, admission ownership, retraction and
+overlapped-forward lifetimes. A previous isolated MSA copy/reset fusion did
+not qualify for serving. Exact API/stack attribution under four-rank load is
+still needed before changing transfer or collective semantics.
+
+C16 with seven proposals verifies 128 target rows. The three large MiniMax
+projections had no native UE8M0 M128 overrides. Two earlier rotating-weight
+MI355X probes agreed on lower-latency configurations, deferred from serving:
+QKV/index 31.65 to 25.48 us, attention output 20.63 to 18.46 us, shared
+gate/up 19.91 to 16.78 us. This experiment installs those three settings;
+shared-down's roughly 1.5% difference is left alone. The first and third
+keep their original CTA counts, so grid underfill alone does not explain
+the gains: wave layout and pipeline depth also change. The BF16 MFMA on
+exactly upcast E4M3 values, FP32 accumulation, scale contract and checkpoint
+layout are unchanged. This does not implement the preshuffled-weight design
+in open upstream PR #4688.
+
+`gemm_tune` first validates the full decode suite, including M65/M128
+boundaries, cancellation, graph replay, compile reuse and memory
+release/resume. It then compares the parent M128 heuristic with the selected
+configuration and other existing tiles in alternating timing order, five
+rounds and at least 512 MiB of rotating weights. M64 is an unchanged control.
+A kernel win requires an unprofiled serving comparison before any throughput
+claim. These experiments remain separate from public PR branches.
+
 ## Native Gluon index serving candidate
 
 `minimax-mi355x-gluon-index-serving` enables the qualified scorer only for

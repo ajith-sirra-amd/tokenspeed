@@ -47,7 +47,7 @@ def test_experiment_rejects_uncovered_partitions(tp):
         projection_shapes(tp)
 
 
-@pytest.mark.parametrize("m", [32, 256])
+@pytest.mark.parametrize("m", [32, 64, 65, 96, 128, 256])
 @pytest.mark.parametrize("k", [384, 768, 1024, 2048, 6144])
 def test_candidates_preserve_baseline_and_kernel_pipeline_constraints(m, k):
     baseline = (32, 32, 128, 1, 2, 2, 1, 8)

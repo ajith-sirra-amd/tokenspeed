@@ -87,6 +87,7 @@ def run_case(
     from tokenspeed_kernel.numerics.torch.gemm import torch_mm_fp8_blockscale
     from tokenspeed_kernel_amd.ops.gfx950.gemm.mxfp8.decode import (
         _choose_config,
+        _heuristic_config,
         _launch,
     )
 
@@ -101,13 +102,19 @@ def run_case(
     def reference():
         return torch_mm_fp8_blockscale(a, b, sa, sb, torch.float32, block_size=[1, 32])
 
-    baseline = _choose_config(m, n, k, False)
+    # The serving parent used the heuristic throughout the 128-row bucket.
+    # Keep that control after installing a candidate in the dispatch table.
+    selected = _choose_config(m, n, k, False)
+    baseline = _heuristic_config(m, n, k, 128) if 64 < m <= 128 else selected
     configs = candidate_configs(m, k, baseline)
+    if selected not in configs:
+        configs.append(selected)
     weight_bytes = b.numel() * b.element_size() + sb.numel() * sb.element_size()
     rotation = math.ceil(rotation_mib * 1024**2 / weight_bytes) if mode == "tune" else 1
     weights = [(b, sb)] + [(b.clone(), sb.clone()) for _ in range(rotation - 1)]
     stream = torch.cuda.Stream()
     records = []
+    graphs = []
     for config in configs:
         bm, bn, _, _, _, _, split, _ = config
         counters = torch.zeros(
@@ -135,15 +142,26 @@ def run_case(
             torch.testing.assert_close(out.float(), expected, atol=1e-3, rtol=2**-8)
             if torch.count_nonzero(counters).item():
                 raise AssertionError("Split-K counters were not reset by the kernel")
-        record = {"config": config, "passed": True, "baseline": config == baseline}
-        if mode == "tune":
-            for _ in range(5):
-                graph.replay()
-            torch.cuda.synchronize()
-            # Each graph traverses >rotation_mib of distinct weight addresses.
-            # Time only device execution, retaining every sample for review.
-            samples = []
-            for _ in range(rounds):
+        record = {
+            "config": config,
+            "passed": True,
+            "baseline": config == baseline,
+            "selected": config == selected,
+            "grid_ctas": math.ceil(m / bm) * math.ceil(n / bn) * split,
+            "samples_us": [],
+        }
+        records.append(record)
+        # Keep the graph and its arrival counters alive through all rounds.
+        graphs.append((graph, counters))
+    if mode == "tune":
+        for round_index in range(rounds):
+            order = list(range(len(graphs)))
+            if round_index % 2:
+                order.reverse()
+            for index in order:
+                graph, _ = graphs[index]
+                for _ in range(5):
+                    graph.replay()
                 start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(
                     enable_timing=True
                 )
@@ -152,11 +170,13 @@ def run_case(
                     graph.replay()
                 end.record()
                 end.synchronize()
-                samples.append(start.elapsed_time(end) * 1000 / (20 * rotation))
-            record.update(median_us=statistics.median(samples), samples_us=samples)
+                records[index]["samples_us"].append(
+                    start.elapsed_time(end) * 1000 / (20 * rotation)
+                )
+    for record in records:
+        if mode == "tune":
+            record["median_us"] = statistics.median(record["samples_us"])
         print(json.dumps({"shape": [m, n, k], **record}), flush=True)
-        records.append(record)
-        del graph
     return {
         "shape": [m, n, k],
         "weight_rotation_bytes": rotation * weight_bytes,
@@ -172,10 +192,13 @@ def main() -> None:
     parser.add_argument("--mode", choices=("check", "tune"), required=True)
     parser.add_argument("--rotation-mib", type=int, required=True)
     parser.add_argument("--rounds", type=int, required=True)
+    parser.add_argument("--rows", type=int, nargs="+", required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.rotation_mib < 512 or args.rounds < 5:
         parser.error("Use at least 512 MiB of rotating weights and five timing rounds")
+    if not all(1 <= m <= 256 for m in args.rows):
+        parser.error("Decode row counts must lie in [1, 256]")
     import torch
 
     properties = torch.cuda.get_device_properties(0)
@@ -186,15 +209,16 @@ def main() -> None:
         "tp": args.tp,
         "source_sha": os.environ["GITHUB_SHA"],
         "device": properties.name,
+        "compute_units": properties.multi_processor_count,
         "torch": torch.__version__,
         "hip": torch.version.hip,
-        "scope": "Isolated true-MXFP8 GEMM exploration; no serving dispatch changes",
+        "scope": "Isolated MXFP8 graph timings; not serving throughput",
         "results": [],
         "passed": False,
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     for name, (n, k) in projection_shapes(args.tp).items():
-        for m in (32, 256):
+        for m in args.rows:
             result = run_case(
                 m,
                 n,

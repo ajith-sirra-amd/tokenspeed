@@ -741,8 +741,10 @@ rows on weights of at least 2**26 elements, use the prefill kernel above.
 - `M` is a runtime argument and is not specialized. The tile configuration
   comes from the smallest M bucket (16, 32, 64, 128, 256) covering `M`:
   measured per bucket for the V4.1 TP4 projection shapes and the MiniMax
-  QKV/index, attention-output and shared-FFN projections at 32 and 256 rows,
-  a heuristic otherwise. MiniMax settings come from MI355X graph replay with
+  QKV/index, attention-output and shared-FFN projections at 32/64/256 rows.
+  The 128-row bucket additionally tunes QKV/index, attention-output and
+  shared gate/up; shared down retains its heuristic. Other shapes use a
+  heuristic. MiniMax settings come from MI355X graph replay with
   at least 512 MiB of rotating weights; the native UE8M0 overrides are kept
   separate from FP32 K128 block-scale tuning and fallback. `K` is a
   compile-time model constant.

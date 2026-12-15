@@ -739,23 +739,26 @@ _DECODE_CONFIGS: dict[tuple[int, int], dict[int, _Config]] = {
     },
 }
 
-# Native UE8M0 MiniMax projections, measured on MI355X at M=32, M=64 and M=256
+# Native UE8M0 MiniMax projections, measured on MI355X at M=32/64/128/256
 # with graph replay and >=512 MiB of rotating weights. These overrides must
 # not become fallback settings for the different FP32 K128 scale contract.
 _UE8M0_DECODE_CONFIGS: dict[tuple[int, int], dict[int, _Config]] = {
     (2560, 6144): {
         32: (32, 64, 256, 2, 4, 3, 4, 8),
         64: (64, 64, 128, 2, 4, 2, 4, 8),
+        128: (64, 64, 128, 2, 4, 2, 2, 8),
         256: (64, 64, 128, 1, 2, 3, 4, 8),
     },
     (6144, 2048): {
         32: (32, 64, 256, 2, 4, 3, 2, 8),
         64: (64, 64, 128, 2, 4, 2, 2, 8),
+        128: (64, 64, 128, 2, 4, 2, 2, 8),
         256: (64, 64, 128, 1, 2, 3, 2, 8),
     },
     (1536, 6144): {
         32: (16, 64, 256, 1, 4, 3, 4, 8),
         64: (32, 64, 256, 2, 4, 3, 4, 8),
+        128: (64, 64, 128, 2, 4, 2, 4, 8),
         256: (64, 64, 128, 2, 4, 2, 2, 8),
     },
     (6144, 768): {

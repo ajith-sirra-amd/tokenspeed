@@ -144,7 +144,7 @@ def test_row_count_does_not_recompile(n: int, k: int) -> None:
 @pytest.mark.parametrize(
     "m,n,k",
     [(12, 1152, 5120)]
-    + [(m, n, k) for n, k in _MINIMAX_SHAPES for m in (24, 33, 64, 192)],
+    + [(m, n, k) for n, k in _MINIMAX_SHAPES for m in (24, 33, 64, 65, 128, 192)],
 )
 def test_hip_graph_replay_keeps_counters_zeroed(m: int, n: int, k: int) -> None:
     # A captured split-K launch gets counters zeroed outside the graph; every
@@ -175,7 +175,7 @@ def test_hip_graph_replay_keeps_counters_zeroed(m: int, n: int, k: int) -> None:
 
 
 @pytest.mark.parametrize("n,k", _MINIMAX_SHAPES)
-@pytest.mark.parametrize("m", [16, 17, 24, 32, 33, 128, 129, 192, 256])
+@pytest.mark.parametrize("m", [16, 17, 24, 32, 33, 64, 65, 96, 128, 129, 192, 256])
 def test_minimax_bucket_boundaries(m: int, n: int, k: int) -> None:
     torch.manual_seed(21)
     operands = _operands(m, n, k)
@@ -185,7 +185,24 @@ def test_minimax_bucket_boundaries(m: int, n: int, k: int) -> None:
 
 
 @pytest.mark.parametrize("n,k", _MINIMAX_SHAPES)
-@pytest.mark.parametrize("m", [24, 192])
+@pytest.mark.parametrize("m", [65, 128])
+def test_minimax_small_residual_after_cancellation(m: int, n: int, k: int) -> None:
+    # Each group sums 448 + 1/16 - 448. Retain the small residual even
+    # when the larger terms cancel; do not weaken the exact-upcast contract.
+    a = torch.ones((m, k), device="cuda", dtype=torch.float8_e4m3fn)
+    values = torch.zeros((n, k), device="cuda")
+    values[:, 0::32] = 448
+    values[:, 1::32] = 0.0625
+    values[:, 2::32] = -448
+    b = values.to(a.dtype)
+    sa = torch.full((m, k // 32), 127, device="cuda", dtype=torch.uint8)
+    sb = torch.full((n, k // 32), 127, device="cuda", dtype=torch.uint8)
+    expected = torch.full((m, n), (k // 32) / 16, device="cuda")
+    torch.testing.assert_close(_run(a, b, sa, sb).float(), expected, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("n,k", _MINIMAX_SHAPES)
+@pytest.mark.parametrize("m", [24, 128, 192])
 def test_minimax_fp32_scale_contract(m: int, n: int, k: int) -> None:
     # The native-scale tuning must still leave arbitrary (not power-of-two)
     # K128 coefficients in FP32, including the shapes sharing the native table.
@@ -237,7 +254,7 @@ def _check_minimax_release_resume() -> None:
     set_scratch_region(region)
     # Increasing M grows the split partials and arrival state. A later smaller
     # call also exercises buffers retained by earlier launches.
-    for m in (17, 33, 64, 129, 256, 48, 24):
+    for m in (17, 33, 64, 65, 128, 129, 256, 96, 48, 24):
         with region():
             operands = _operands(m, 2560, 6144)
             out = torch.empty((m, 2560), device="cuda", dtype=torch.bfloat16)
