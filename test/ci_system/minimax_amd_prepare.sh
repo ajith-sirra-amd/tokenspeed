@@ -140,6 +140,11 @@ if [[ "$MINIMAX_DECODING" == dspark_sa || "$MINIMAX_INDEX_CACHE_DTYPE" == nvfp4 
     mkdir -p "$snapshot_dir"
     git archive HEAD | tar -xf - -C "$snapshot_dir"
     source_mount=(--mount "type=bind,src=$snapshot_dir,dst=/runtime-src")
+    if [[ "$phase" == benchmark && "$stage" == tests ]]; then
+        # Reload edits only the archived module; the runner checkout stays read-only.
+        reload_module=tokenspeed-kernel/python/tokenspeed_kernel/ops/metadata/prep_tape.py
+        source_mount+=(--mount "type=bind,src=$snapshot_dir/$reload_module,dst=/workspace/$reload_module")
+    fi
 fi
 if [[ "$phase" == smoke || "$phase" == accuracy || "$phase" == benchmark || "$phase" == paths || "$phase" == profile || "$phase" == long_context || "$phase" == agentic_paths || "$phase" == agentic ]]; then
     source_mount+=(--mount "type=bind,src=$HF_HUB_CACHE,dst=$HF_HUB_CACHE,readonly")

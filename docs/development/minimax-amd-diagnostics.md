@@ -444,3 +444,8 @@ The `benchmark` phase accepts the same `sa_c16` scheduler settings as AgentX
 and profiling: a 32768-token prefill budget, a separate 2048-token prefill
 graph limit, and 32 sequence slots. The workload changes without changing
 the server configuration; accuracy phases still reject synthetic acceptance.
+
+Serving A/B/A edits a writable archived copy of its selected Python module.
+The container mounts this single file over its usual import path, so reload
+sees the edits while the runner checkout remains read-only. The helper
+restores the archived module before the experimental server exits.
