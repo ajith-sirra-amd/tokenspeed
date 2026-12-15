@@ -474,3 +474,8 @@ Kernel reference checks now include 32768 input rows before serving. Startup and
 short generation checks precede replay; synthetic output is never an accuracy
 result. Saved server commands and metrics are the evidence of active settings;
 do not call the preset validated until its GPU run succeeds.
+
+The `benchmark` phase accepts the same `sa_c16` scheduler settings as AgentX
+and profiling: a 32768-token prefill budget, a separate 2048-token prefill
+graph limit, and 32 sequence slots. The workload changes without changing
+the server configuration; accuracy phases still reject synthetic acceptance.
