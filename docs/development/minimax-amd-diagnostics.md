@@ -1,5 +1,16 @@
 # MiniMax AMD execution diagnostics
 
+## Native Gluon prefill index experiment
+
+`minimax-mi355x-gluon-prefill-score` keeps serving unchanged and uses its
+`index_check` phase for an isolated prefill scorer experiment. Eleven GPU
+checks cover ragged and empty query segments, cached prefixes, graph replay,
+causal masks and offsets beyond 2 GiB. The probe compares the existing
+portable scorer with native conversion at 8K/128K cached history and query
+lengths 64/256/1024/4096, including a sixteen-request case. Timings use five
+alternating rounds and at least 512 MiB of rotating cache addresses. A
+passing probe is required before any serving selection change.
+
 ## Native Gluon index serving candidate
 
 `minimax-mi355x-gluon-index-serving` enables the qualified scorer only for

@@ -4703,3 +4703,20 @@ a fixed grid qualified at 8K/128K context and one/eight/sixteen requests. The fo
 batches, changed-input graph replay, and byte offsets beyond 2 GiB before
 comparing against the portable scorer with rotating cache addresses.
 Kernel timing is not AgentX throughput.
+
+
+### Experimental NVFP4 prefill index scorer
+
+`launch_gluon_msa_nvfp4_prefill_scores_gfx950` scores BF16 queries against
+packed NVFP4 index pages with native E2M1 conversion and BF16 MFMA. It uses
+the decode scorer's exact E4M3 scale application. Each independent tile
+covers one query head and a causal range of 128-token pages. Ragged query
+starts, prefix lengths and total lengths remain device inputs; padded
+query tiles return without reading pages. The caller initializes score
+tails to negative infinity. Forced initial/local blocks retain infinity.
+
+The launcher accepts explicit query tile and key partition counts for
+measurement. It introduces no scratch or persistent storage. Serving does
+not select it. The experimental one-GPU probe first runs causal/ragged
+reference, changed-input graph and greater-than-2-GiB offset checks, then
+compares five alternating graph timing rounds over rotating cache pages.
