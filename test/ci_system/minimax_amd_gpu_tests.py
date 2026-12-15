@@ -522,6 +522,8 @@ def main() -> None:
                     sys.executable,
                     "-m",
                     "test.ci_system.minimax_amd_smoke",
+                    "--server-settings",
+                    os.environ["MINIMAX_SERVER_SETTINGS"],
                     "--moe-backend",
                     os.environ["MINIMAX_MOE_BACKEND"],
                     "--index-cache-dtype",

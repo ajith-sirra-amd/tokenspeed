@@ -83,11 +83,11 @@ def check_chat_answer(response: dict, expected: str) -> str:
 
 
 def execution_args(
-    mode: str, *, prefill_chunk_size: int, max_sequences: int
+    mode: str, *, prefill_graph_max_tokens: int, max_sequences: int
 ) -> list[str]:
     """Select eager, decode-only, or prefill-and-decode graph execution."""
-    if max_sequences not in (64, 128):
-        raise ValueError("Validated graph capacities are 64 and 128 sequences")
+    if max_sequences not in (32, 64, 128):
+        raise ValueError("Validated graph capacities are 32, 64 and 128 sequences")
     if mode == "eager":
         return ["--enforce-eager"]
     if mode in ("decode_graph", "full_graph"):
@@ -96,9 +96,9 @@ def execution_args(
             if mode == "decode_graph"
             else [
                 "--prefill-graph-max-tokens",
-                str(prefill_chunk_size),
+                str(prefill_graph_max_tokens),
                 "--prefill-graph-capture-token-sizes",
-                str(prefill_chunk_size),
+                str(prefill_graph_max_tokens),
             ]
         )
         return [
@@ -115,12 +115,65 @@ def execution_args(
     raise ValueError(f"Unsupported execution mode: {mode}")
 
 
-def decoding_args(snapshot: Path, *, decoding: str) -> list[str]:
+def scheduling_args(
+    *, validation: str, prefill_chunk_size: int, server_settings: str
+) -> tuple[list[str], int, int]:
+    """Return scheduler flags, sequence capacity and independent graph limit."""
+    if server_settings == "sa_c16":
+        if validation != "agentic" or prefill_chunk_size != 32768:
+            raise ValueError(
+                "SA C16 settings require AgentX with prefill_chunk_size=32768"
+            )
+        return (
+            [
+                "--gpu-memory-utilization",
+                "0.85",
+                "--max-num-seqs",
+                "32",
+                "--chunked-prefill-size",
+                "32768",
+                "--max-prefill-tokens",
+                "32768",
+            ],
+            32,
+            2048,
+        )
+    if server_settings != "previous":
+        raise ValueError(f"Unsupported server settings: {server_settings}")
+    agentic = validation in ("agentic_paths", "agentic")
+    max_sequences = 128 if agentic else (8 if validation == "smoke" else 64)
+    return (
+        [
+            "--max-total-tokens",
+            "2097152" if agentic else ("16384" if validation == "smoke" else "655360"),
+            "--max-num-seqs",
+            str(max_sequences),
+            "--chunked-prefill-size",
+            str(prefill_chunk_size),
+            "--max-prefill-tokens",
+            str(max(8192, prefill_chunk_size)),
+        ],
+        128 if agentic else 64,
+        prefill_chunk_size,
+    )
+
+
+def speculative_settings(server_settings: str) -> tuple[int, float]:
+    """Golden acceptance lengths include the target bonus token."""
+    if server_settings == "sa_c16":
+        return 7, 4.04
+    if server_settings == "previous":
+        return 3, 2.88
+    raise ValueError(f"Unsupported server settings: {server_settings}")
+
+
+def decoding_args(snapshot: Path, *, decoding: str, server_settings: str) -> list[str]:
     """Select real verification or the explicitly synthetic SA benchmark mode."""
     if decoding == "target":
         return []
     if decoding not in ("dspark", "dspark_sa"):
         raise ValueError(f"Unsupported decoding selection: {decoding}")
+    steps, acceptance = speculative_settings(server_settings)
     draft = snapshot / "dspark"
     if not (draft / "config.json").is_file():
         raise ValueError(f"Missing bundled DSpark config: {draft}")
@@ -130,9 +183,9 @@ def decoding_args(snapshot: Path, *, decoding: str) -> list[str]:
         "--speculative-draft-model-path",
         str(draft),
         "--speculative-num-steps",
-        "3",
+        str(steps),
         "--speculative-num-draft-tokens",
-        "4",
+        str(steps + 1),
         "--speculative-eagle-topk",
         "1",
         "--sampling-backend",
@@ -143,7 +196,7 @@ def decoding_args(snapshot: Path, *, decoding: str) -> list[str]:
                 "--speculative-rejection-sample-method",
                 "synthetic",
                 "--synthetic-acceptance-length",
-                "2.88",
+                str(acceptance),
             ]
             if decoding == "dspark_sa"
             else []
@@ -151,13 +204,14 @@ def decoding_args(snapshot: Path, *, decoding: str) -> list[str]:
     ]
 
 
-def check_dspark_metrics(metrics: str, *, decoding: str) -> dict:
+def check_dspark_metrics(metrics: str, *, decoding: str, server_settings: str) -> dict:
     """Require observed draft/verify work and report actual accepted-token counts."""
     from test.ci_system.minimax_amd_paths import metric_sum
 
     if decoding not in ("dspark", "dspark_sa"):
         raise ValueError(f"Unsupported DSpark mode: {decoding}")
 
+    steps, acceptance = speculative_settings(server_settings)
     rounds = metric_sum(metrics, "tokenspeed:spec_decode_num_drafts_total")
     drafted = metric_sum(metrics, "tokenspeed:spec_decode_num_draft_tokens_total")
     accepted = metric_sum(metrics, "tokenspeed:spec_decode_num_accepted_tokens_total")
@@ -170,7 +224,8 @@ def check_dspark_metrics(metrics: str, *, decoding: str) -> dict:
         "draft_acceptance_percent": 100 * accepted / drafted,
         "mean_accepted_length_including_bonus": 1 + accepted / rounds,
         "synthetic_acceptance": decoding == "dspark_sa",
-        "configured_acceptance_length": 2.88 if decoding == "dspark_sa" else None,
+        "configured_acceptance_length": acceptance if decoding == "dspark_sa" else None,
+        "configured_draft_tokens": steps,
         "draft_sample_method": "probabilistic" if decoding == "dspark_sa" else "greedy",
         "scope": "Execution check; not target-output parity or accuracy validation",
     }
@@ -189,6 +244,7 @@ def run_smoke(
     host_cache_io: str,
     index_cache_dtype: str,
     moe_backend: str,
+    server_settings: str,
 ) -> None:
     if moe_backend not in ("aiter_mxfp8", "gluon"):
         raise ValueError(f"Unsupported MoE backend: {moe_backend}")
@@ -206,6 +262,22 @@ def run_smoke(
         raise ValueError(f"Unsupported host-cache IO: {host_cache_io}")
     if host_cache_io == "kernel" and validation not in ("agentic_paths", "agentic"):
         raise ValueError("Host-cache kernel IO requires an agentic validation phase")
+    scheduling, max_sequences, graph_limit = scheduling_args(
+        validation=validation,
+        prefill_chunk_size=prefill_chunk_size,
+        server_settings=server_settings,
+    )
+    if server_settings == "sa_c16" and (
+        tp != 4
+        or int(os.environ["MINIMAX_AGENTIC_CONCURRENCY"]) != 16
+        or decoding != "dspark_sa"
+        or execution_mode != "full_graph"
+        or index_cache_dtype != "nvfp4"
+        or moe_backend != "gluon"
+    ):
+        raise ValueError(
+            "SA C16 requires TP4, C16, dspark_sa, full_graph, NVFP4 index and Gluon experts"
+        )
     mounted_model = os.environ.get("MINIMAX_MODEL_PATH")
     snapshot = (
         Path(mounted_model)
@@ -217,7 +289,6 @@ def run_smoke(
     )
     (output / "smoke-checkpoint.json").write_text(json.dumps(checkpoint, indent=2))
     agentic_validation = validation in ("agentic_paths", "agentic")
-    max_sequences = 128 if agentic_validation else 64
     context_limit = {
         "smoke": 4096,
         "accuracy": 20480,
@@ -249,22 +320,13 @@ def run_smoke(
         *(["--draft-moe-backend", "aiter_mxfp8"] if decoding != "target" else []),
         "--max-model-len",
         str(context_limit),
-        "--max-total-tokens",
-        (
-            "2097152"
-            if agentic_validation
-            else ("655360" if validation != "smoke" else "16384")
-        ),
-        "--max-num-seqs",
-        str(max_sequences) if validation != "smoke" else "8",
-        "--chunked-prefill-size",
-        str(prefill_chunk_size),
+        *scheduling,
         *execution_args(
             execution_mode,
-            prefill_chunk_size=prefill_chunk_size,
+            prefill_graph_max_tokens=graph_limit,
             max_sequences=max_sequences,
         ),
-        *decoding_args(snapshot, decoding=decoding),
+        *decoding_args(snapshot, decoding=decoding, server_settings=server_settings),
         "--allow-reload-forward",
         "--enable-nan-detection",
         "--trust-remote-code",
@@ -294,7 +356,7 @@ def run_smoke(
                         "--kvstore-write-policy",
                         "write_through",
                     ]
-                    if agentic_validation
+                    if agentic_validation and server_settings != "sa_c16"
                     else ["--disable-kvstore"]
                 ),
                 "--enable-metrics",
@@ -524,7 +586,9 @@ def run_smoke(
                 ) as response:
                     metrics = response.read().decode()
                 (output / "dspark-metrics.txt").write_text(metrics)
-                report = check_dspark_metrics(metrics, decoding=decoding)
+                report = check_dspark_metrics(
+                    metrics, decoding=decoding, server_settings=server_settings
+                )
                 (output / "dspark-results.json").write_text(
                     json.dumps(report, indent=2)
                 )
@@ -544,6 +608,9 @@ def run_smoke(
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
+        "--server-settings", choices=("previous", "sa_c16"), required=True
+    )
+    parser.add_argument(
         "--moe-backend", choices=("aiter_mxfp8", "gluon"), required=True
     )
     parser.add_argument(
@@ -558,7 +625,7 @@ def main() -> None:
     parser.add_argument(
         "--prefill-chunk-size",
         type=int,
-        choices=(512, 1024, 2048, 4096, 8192),
+        choices=(512, 1024, 2048, 4096, 8192, 32768),
         required=True,
     )
     parser.add_argument(
@@ -601,6 +668,7 @@ def main() -> None:
         host_cache_io=args.host_cache_io,
         index_cache_dtype=args.index_cache_dtype,
         moe_backend=args.moe_backend,
+        server_settings=args.server_settings,
     )
 
 

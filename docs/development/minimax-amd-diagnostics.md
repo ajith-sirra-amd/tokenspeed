@@ -308,3 +308,44 @@ prefill throughput. A chunk-size throughput comparison must use the same
 fixed client workload on both sides. A larger chunk may improve prefill
 batching while delaying concurrent decode; passing correctness does not
 establish a serving improvement.
+
+
+### Live SA C16 scheduling comparison
+
+The experimental workflow accepts `server_settings=sa_c16`, with `phase=agentic`,
+TP4, C16, `prefill_chunk_size=32768`, `execution_mode=full_graph`,
+`decoding=dspark_sa`, `index_cache_dtype=nvfp4`, and `moe_backend=gluon`.
+It uses the native Quark MXFP4 checkpoint. `server_settings=previous` retains
+previous experiments for controlled comparisons.
+
+Reference: [SA MI355X recipe at 173d66c75c](https://github.com/SemiAnalysisAI/InferenceX/blob/173d66c75cd4e1dadd3546a05d4dc2f90591538d/inferencex-e2e/benchmarks/single_node/srt-slurm-recipes/minimaxm31flash/vllm/mi355x-fp4/agentic.yaml).
+The [golden acceptance table](https://github.com/SemiAnalysisAI/InferenceX/blob/173d66c75cd4e1dadd3546a05d4dc2f90591538d/inferencex-e2e/infx/golden_al_distribution/minimax-m3.1-flash__dspark__native__probabilistic-block.yaml)
+assigns 4.04 to seven draft tokens. The older 2.88 value belongs to three.
+
+| Control | SA C16 | This TokenSpeed experiment |
+|---|---|---|
+| Parallelism / client concurrency | TP4 / C16 | TP4 / C16 |
+| Per-iteration token budget | 32768 | `--chunked-prefill-size 32768 --max-prefill-tokens 32768` |
+| Maximum sequences | 32 | 32 |
+| GPU memory fraction | 0.85 | 0.85; automatic token-pool sizing |
+| Context limit | 1048576 | 1048576 |
+| GPU prefix cache / host offload | Enabled / none | Enabled / `--disable-kvstore` |
+| Prefill graph limit | 2048 tokens | 2048 tokens, independent of the 32768 scheduler budget |
+| Draft proposals / acceptance | 7 / synthetic 4.04 for throughput | 7 steps, 8 verification tokens including bonus / synthetic 4.04 |
+| Target expert math | Native W4A4, AITER | Native W4A4, in-tree Gluon |
+| Main KV / index cache | NVFP4 / NVFP4 | FP8 / NVFP4 |
+| Draft KV | FP8 | BF16 (current TS block-drafter contract) |
+| Dual-batch overlap | vLLM DBO | No equivalent switch enabled |
+
+The decode graph-size flag in TS counts sequences: 32 sequences times eight
+verification tokens is 256 tokens. It is not interchangeable with vLLM's
+token-based graph flag. The preset leaves shared-expert dispatch, index-history
+parallelism, sampling distribution and rendering on TS's existing paths; those
+are not established equivalents of SA's implementation switches. This matches
+available scheduling controls, not every vLLM execution feature.
+
+The same AgentX client, pinned corpus and one-hour measurement are retained.
+Kernel reference checks now include 32768 input rows before serving. Startup and
+short generation checks precede replay; synthetic output is never an accuracy
+result. Saved server commands and metrics are the evidence of active settings;
+do not call the preset validated until its GPU run succeeds.

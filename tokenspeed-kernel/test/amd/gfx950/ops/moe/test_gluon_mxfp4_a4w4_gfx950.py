@@ -918,7 +918,7 @@ def _generalized_plan() -> dict:
     )
 
 
-@pytest.mark.parametrize("m", [1, 64, 300, 1100, 4096, 8192])
+@pytest.mark.parametrize("m", [1, 64, 300, 1100, 4096, 8192, 32768])
 def test_generalized_swiglu_matches_reference_and_graph(m: int) -> None:
     w = _weights()
     reference_w = _weights()

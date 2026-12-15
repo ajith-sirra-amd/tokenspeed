@@ -50,6 +50,7 @@ def test_rejects_invalid_or_unused_host_cache_backend(
             host_cache_io=backend,
             index_cache_dtype="bfloat16",
             moe_backend="aiter_mxfp8",
+            server_settings="previous",
         )
 
 
@@ -118,6 +119,7 @@ def test_dspark_reports_natural_acceptance():
         'tokenspeed:spec_decode_num_draft_tokens_total{rank="0"} 30\n'
         'tokenspeed:spec_decode_num_accepted_tokens_total{rank="0"} 20\n',
         decoding="dspark",
+        server_settings="previous",
     )
     assert result["mean_accepted_length_including_bonus"] == 3
     assert result["draft_acceptance_percent"] == pytest.approx(200 / 3)
@@ -134,7 +136,7 @@ def test_dspark_rejects_inactive_or_inconsistent_counters(rounds, drafted, accep
         f"tokenspeed:spec_decode_num_accepted_tokens_total {accepted}\n"
     )
     with pytest.raises(ValueError, match="DSpark"):
-        check_dspark_metrics(metrics, decoding="dspark")
+        check_dspark_metrics(metrics, decoding="dspark", server_settings="previous")
 
 
 def test_dspark_keeps_zero_acceptance_visible():
@@ -145,6 +147,7 @@ def test_dspark_keeps_zero_acceptance_visible():
         "tokenspeed:spec_decode_num_draft_tokens_total 30\n"
         "tokenspeed:spec_decode_num_accepted_tokens_total 0\n",
         decoding="dspark",
+        server_settings="previous",
     )
     assert result["draft_acceptance_percent"] == 0
     assert result["mean_accepted_length_including_bonus"] == 1
@@ -155,17 +158,18 @@ def test_sa_synthetic_mode_is_explicit_and_labeled(tmp_path):
 
     (tmp_path / "dspark").mkdir()
     (tmp_path / "dspark/config.json").write_text("{}")
-    args = decoding_args(tmp_path, decoding="dspark_sa")
+    args = decoding_args(tmp_path, decoding="dspark_sa", server_settings="previous")
     assert args[args.index("--sampling-backend") + 1] == "triton"
     assert args[args.index("--synthetic-acceptance-length") + 1] == "2.88"
     assert "--enable-speculative-sampling" in args
-    real = decoding_args(tmp_path, decoding="dspark")
+    real = decoding_args(tmp_path, decoding="dspark", server_settings="previous")
     assert "--synthetic-acceptance-length" not in real
     result = check_dspark_metrics(
         "tokenspeed:spec_decode_num_drafts_total 100\n"
         "tokenspeed:spec_decode_num_draft_tokens_total 300\n"
         "tokenspeed:spec_decode_num_accepted_tokens_total 188\n",
         decoding="dspark_sa",
+        server_settings="previous",
     )
     assert result["synthetic_acceptance"] is True
     assert result["mean_accepted_length_including_bonus"] == pytest.approx(2.88)
@@ -191,4 +195,70 @@ def test_sa_synthetic_cannot_qualify_accuracy(tmp_path, validation):
             host_cache_io="direct",
             index_cache_dtype="bfloat16",
             moe_backend="aiter_mxfp8",
+            server_settings="previous",
         )
+
+
+def test_sa_c16_separates_prefill_budget_from_graph_capture():
+    from test.ci_system.minimax_amd_smoke import execution_args, scheduling_args
+
+    flags, capacity, graph_limit = scheduling_args(
+        validation="agentic", prefill_chunk_size=32768, server_settings="sa_c16"
+    )
+    options = dict(zip(flags[::2], flags[1::2]))
+    assert options["--chunked-prefill-size"] == "32768"
+    assert options["--max-prefill-tokens"] == "32768"
+    assert options["--max-num-seqs"] == "32"
+    assert options["--gpu-memory-utilization"] == "0.85"
+    assert "--max-total-tokens" not in options
+    graphs = execution_args(
+        "full_graph", prefill_graph_max_tokens=graph_limit, max_sequences=capacity
+    )
+    assert graphs[graphs.index("--prefill-graph-max-tokens") + 1] == "2048"
+    assert graphs[graphs.index("--prefill-graph-capture-token-sizes") + 1] == "2048"
+    assert graphs[graphs.index("--max-cudagraph-capture-size") + 1] == "32"
+
+
+@pytest.mark.parametrize("validation,chunk", [("benchmark", 32768), ("agentic", 2048)])
+def test_sa_c16_rejects_conflicting_workload_or_prefill(validation, chunk):
+    from test.ci_system.minimax_amd_smoke import scheduling_args
+
+    with pytest.raises(ValueError, match="SA C16 settings require"):
+        scheduling_args(
+            validation=validation, prefill_chunk_size=chunk, server_settings="sa_c16"
+        )
+
+
+def test_sa_c16_matches_seven_proposals_and_golden_acceptance(tmp_path):
+    from test.ci_system.minimax_amd_smoke import check_dspark_metrics, decoding_args
+
+    (tmp_path / "dspark").mkdir()
+    (tmp_path / "dspark/config.json").write_text("{}")
+    flags = decoding_args(tmp_path, decoding="dspark_sa", server_settings="sa_c16")
+    assert flags[flags.index("--speculative-num-steps") + 1] == "7"
+    # TS includes the target bonus token in this flag; SA counts proposals only.
+    assert flags[flags.index("--speculative-num-draft-tokens") + 1] == "8"
+    assert flags[flags.index("--synthetic-acceptance-length") + 1] == "4.04"
+    report = check_dspark_metrics(
+        "tokenspeed:spec_decode_num_drafts_total 100\n"
+        "tokenspeed:spec_decode_num_draft_tokens_total 700\n"
+        "tokenspeed:spec_decode_num_accepted_tokens_total 304\n",
+        decoding="dspark_sa",
+        server_settings="sa_c16",
+    )
+    assert report["configured_draft_tokens"] == 7
+    assert report["configured_acceptance_length"] == 4.04
+    assert report["mean_accepted_length_including_bonus"] == pytest.approx(4.04)
+
+
+def test_previous_agentic_settings_stay_available():
+    from test.ci_system.minimax_amd_smoke import scheduling_args
+
+    flags, capacity, graph_limit = scheduling_args(
+        validation="agentic", prefill_chunk_size=2048, server_settings="previous"
+    )
+    options = dict(zip(flags[::2], flags[1::2]))
+    assert options["--max-total-tokens"] == "2097152"
+    assert options["--max-num-seqs"] == "128"
+    assert capacity == 128
+    assert graph_limit == 2048
