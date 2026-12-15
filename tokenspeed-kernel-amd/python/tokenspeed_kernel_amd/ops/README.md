@@ -4703,3 +4703,27 @@ a fixed grid qualified at 8K/128K context and one/eight/sixteen requests. The fo
 batches, changed-input graph replay, and byte offsets beyond 2 GiB before
 comparing against the portable scorer with rotating cache addresses.
 Kernel timing is not AgentX throughput.
+
+
+## Experimental gfx950 MSA decode metadata refresh
+
+`attention/msa/metadata.py` combines the sequence-length copy, page-table
+copy and FP32 score-buffer clear used by ordinary MSA decode into one Gluon
+launch. It writes existing buffers; it allocates no runtime state and leaves
+DFLASH block expansion separate. Integer metadata uses matching int32/int64
+source and destination types with positive strides. Scores are contiguous
+`[batch * query_width, heads, pages]` and cleared to negative infinity.
+
+The grid partitions programs between table copies, score clears and length
+copies. Counts and strides remain runtime values; address products use int64.
+Source and destination may exactly alias, but must not partially overlap.
+Graph replay reads current source values and preserves destination addresses.
+
+This isolated experiment is not selected in serving. On this fork branch,
+`index_check` runs exact-value, guard-row, graph-replay, wide-offset and dynamic
+specialization tests, then compares the three Torch operations against the
+fused launcher at batches 4/8/16 and page widths 1024/8192/8193. Five alternating
+rounds report host submission, synchronized completion and CUDA-graph timing
+separately. Hot-buffer, single-rank timing cannot establish model throughput
+or reproduce inter-rank waiting. Serving integration requires GPU qualification
+and a separate full-model comparison.
