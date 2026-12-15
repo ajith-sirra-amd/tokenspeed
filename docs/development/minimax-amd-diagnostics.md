@@ -1,5 +1,21 @@
 # MiniMax AMD execution diagnostics
 
+## HIP queue control experiment
+
+`minimax-mi355x-sa-hip-queues` differs from the SA C16 profile by explicitly
+setting `DEBUG_HIP_DYNAMIC_QUEUES=0` and `DEBUG_HIP_IGNORE_STREAM_PRIORITY=0`
+for the AMD validation container, including its kernel tests and serving
+processes. These are the live SA recipe's HIP queue controls. The pinned base
+image does not define either variable. Model weights, kernels, client requests,
+cache formats and synthetic acceptance are unchanged.
+
+The control profile is run `49508482025`. Compare forward metadata, per-rank
+device timings, host copy/dispatch spans and request durations before choosing
+the next AgentX candidate. The old profile's fused collective median was about
+11–12 microseconds, but a few calls at forward boundaries waited about 20 ms;
+this is a hypothesis about scheduling overhead, not a measured optimization.
+The environment is recorded in validation and serving-process inventories.
+
 ## SA C16 profile
 
 The `minimax-mi355x-sa-profile` experiment profiles the server settings from

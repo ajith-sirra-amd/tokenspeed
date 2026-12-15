@@ -399,6 +399,8 @@ def run_smoke(
                         "TOKENSPEED_JIT_COMPILE_CHECK",
                         "TOKENSPEED_DATA_PLANE_SYNC_DEBUG",
                         "AITER_FLYDSL_FORCE_REDUCE",
+                        "DEBUG_HIP_DYNAMIC_QUEUES",
+                        "DEBUG_HIP_IGNORE_STREAM_PRIORITY",
                         "HSA_TOOLS_DISABLE_REGISTER",
                         "KINETO_LOG_LEVEL",
                         "TOKENSPEED_KERNEL_PROFILE_DATA",

@@ -69,6 +69,8 @@ def runtime_inventory() -> list[dict]:
                         name: environment.get(name)
                         for name in (
                             "HSA_TOOLS_DISABLE_REGISTER",
+                            "DEBUG_HIP_DYNAMIC_QUEUES",
+                            "DEBUG_HIP_IGNORE_STREAM_PRIORITY",
                             "ROCPROFILER_REGISTER_ENABLED",
                             "ROCP_TOOL_LIBRARIES",
                             "KINETO_LOG_LEVEL",
