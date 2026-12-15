@@ -1,339 +1,55 @@
 name: MiniMax AMD validation
-run-name: MiniMax MI355X | MXFP8 M128 serving A/B/A | ${{ inputs.phase }} TP${{ inputs.tp }}
-
+run-name: MiniMax MI355X | Stop timer | ${{ inputs.operation }}
 on:
   workflow_dispatch:
     inputs:
-      runner_label:
-        description: GPU runner
+      operation:
+        description: Arm the user cutoff or inspect cleanup evidence (no GPU workload)
         required: true
-        default: mi350x-02
         type: choice
-        options: [mi350x-02, mi355x]
-      model_cache:
-        description: HF cache directory on host (empty uses this runner's model mount)
-        required: false
-        default: ''
+        options: [arm, status]
+      stop_at:
+        description: Absolute user cutoff in UTC
+        required: true
+        default: '2026-12-15T17:38:49+00:00'
         type: string
-      model_path:
-        description: Existing model directory under the host mount (empty uses pinned HF snapshot)
-        required: false
-        default: ''
-        type: string
-      phase:
-        description: Bring-up phase
-        required: true
-        default: prepare
-        type: choice
-        options: [inventory, download, prepare, kernels, conversion, stack, experts, runtime, smoke, accuracy, benchmark, paths, profile, long_context, agentic_paths, agentic, gemm_check, gemm_tune, index_check, profiler_probe]
-      image:
-        description: Image reference for validation (pulled if absent; use a digest to pin)
-        required: true
-        default: lightseekorg/tokenspeed-runner-amd:rocm7.2.4-pytorch-2.14.0-gfx950
-        type: string
-      server_settings:
-        description: Previous experiment or live SA C16 scheduling and draft settings
-        required: true
-        default: previous
-        type: choice
-        options: [previous, sa_c16]
-      execution_mode:
-        description: Server execution (SA C16 caps prefill graphs at 2048)
-        required: true
-        default: eager
-        type: choice
-        options: [eager, decode_graph, full_graph]
-      decoding:
-        description: Target, real DSpark, or synthetic acceptance from the selected server settings
-        required: true
-        default: target
-        type: choice
-        options: [target, dspark, dspark_sa]
-      moe_backend:
-        description: Target expert implementation (gluon for native Quark MXFP4)
-        required: true
-        type: choice
-        default: aiter_mxfp8
-        options: [aiter_mxfp8, gluon]
-      index_cache_dtype:
-        description: MiniMax index-key storage (NVFP4 is experimental)
-        required: true
-        type: choice
-        default: bfloat16
-        options: [bfloat16, nvfp4]
-      tp:
-        description: Tensor parallel GPUs (TP4 for the SA comparison)
-        required: true
-        default: '4'
-        type: choice
-        options: ['4', '8']
-      benchmark_concurrencies:
-        description: Comma-separated sweep points (subset of 1,8,16,32,64)
-        required: true
-        default: '1,8,16,32,64'
-        type: string
-      agentic_concurrency:
-        description: AgentX replay and long-context profile concurrency
-        required: true
-        default: '64'
-        type: choice
-        options: ['16', '32', '64']
-      prefill_chunk_size:
-        description: Prefill token budget (SA C16 uses 32768; graph limit remains 2048)
-        required: true
-        default: '512'
-        type: choice
-        options: ['512', '1024', '2048', '4096', '8192', '32768']
-      host_cache_io:
-        description: Host cache transfer backend for agentic validation
-        required: true
-        default: direct
-        type: choice
-        options: [direct, kernel]
-
 permissions:
   contents: read
-
 concurrency:
-  group: minimax-${{ inputs.runner_label || 'mi350x-02' }}-bringup
+  group: minimax-mi355x-stop-timer
   cancel-in-progress: false
-
 jobs:
-  inventory:
-    if: inputs.phase != 'profiler_probe' && inputs.phase != 'download'
-    name: MiniMax ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }} / ${{ inputs.phase || 'inventory' }}
-    runs-on:
-      - self-hosted
-      - linux
-      - x64
-      - ${{ inputs.runner_label || 'mi350x-02' }}
-    timeout-minutes: 300
-    env:
-      HF_HUB_CACHE: ${{ inputs.model_cache || (inputs.runner_label == 'mi355x' && '/share_nfs/models' || '/data/hf_cache/hub') }}
-      MINIMAX_HARDWARE: ${{ inputs.runner_label == 'mi355x' && 'MI355X' || 'MI350X' }}
-      MINIMAX_RUNNER_LABEL: ${{ inputs.runner_label || 'mi350x-02' }}
-      MINIMAX_MODEL_PATH: ${{ inputs.model_path }}
-      EXPECTED_RUNNER: ${{ inputs.runner_label == 'mi355x' && 'tokenspeed-mi355x-01' || 'tokenspeed-mi350x-02' }}
-      MINIMAX_SERVER_SETTINGS: ${{ inputs.server_settings }}
-      MINIMAX_EXECUTION_MODE: ${{ inputs.execution_mode }}
-      MINIMAX_TP: ${{ inputs.tp }}
-      MINIMAX_DECODING: ${{ inputs.decoding }}
-      MINIMAX_MOE_BACKEND: ${{ inputs.moe_backend }}
-      MINIMAX_INDEX_CACHE_DTYPE: ${{ inputs.index_cache_dtype }}
-      MINIMAX_BENCHMARK_CONCURRENCIES: ${{ inputs.benchmark_concurrencies }}
-      MINIMAX_PREFILL_CHUNK_SIZE: ${{ inputs.prefill_chunk_size }}
-      MINIMAX_HOST_CACHE_IO: ${{ inputs.host_cache_io }}
-      MINIMAX_AGENTIC_CONCURRENCY: ${{ inputs.agentic_concurrency }}
+  deadline:
+    name: MiniMax MI355X stop timer
+    runs-on: [self-hosted, linux, x64, mi355x]
+    timeout-minutes: 5
     steps:
-      - name: Verify the intended host runner
-        id: verify_runner
-        run: |
-          set -euo pipefail
-          [[ "$RUNNER_NAME" == "$EXPECTED_RUNNER" ]] || {
-            echo "Runner mismatch: $RUNNER_NAME; expected $EXPECTED_RUNNER"
-            exit 1
-          }
-          echo "results_root=$RUNNER_WORKSPACE/.minimax-results" >> "$GITHUB_OUTPUT"
-          echo "results_dir=$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
+      - name: Verify intended runner
+        run: test "$RUNNER_NAME" = tokenspeed-mi355x-01
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Recover the completed fixed-length baseline
-        if: inputs.phase == 'benchmark' && inputs.runner_label == 'mi350x-02'
-        run: |
-          set -euo pipefail
-          [[ "$RUNNER_NAME" == tokenspeed-mi350x-02 ]]
-          result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID"
-          mkdir -p "$result_dir"
-          python3 -m test.ci_system.minimax_amd_recover \
-            --results-root "$RUNNER_WORKSPACE/.minimax-results" \
-            --output "$result_dir" --source-run 48003523018 \
-            --source-sha 4b70d7fbf7cdafd72334273bfb85fa3f5b44d622
-          cat "$result_dir/recovered-48003523018/benchmark-summary.json"
-      - name: Inspect host and cached checkpoints without allocating GPUs
-        run: |
-          set -euo pipefail
-          python3 test/ci_system/minimax_amd_preflight.py \
-            --cache-dir "$HF_HUB_CACHE" \
-            --output "$RUNNER_TEMP/minimax-$MINIMAX_RUNNER_LABEL-inventory.json"
-      - name: Save inventory
-        if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: minimax-${{ inputs.runner_label || 'mi350x-02' }}-inventory-${{ github.run_id }}
-          path: ${{ runner.temp }}/minimax-${{ inputs.runner_label || 'mi350x-02' }}-inventory.json
-          if-no-files-found: error
-      - name: Prepare Python dependencies and image stack
-        if: inputs.phase != '' && inputs.phase != 'inventory'
-        timeout-minutes: ${{ (inputs.phase == 'runtime' || inputs.phase == 'smoke' || inputs.phase == 'accuracy' || inputs.phase == 'benchmark' || inputs.phase == 'paths' || inputs.phase == 'profile' || inputs.phase == 'long_context' || inputs.phase == 'agentic_paths' || inputs.phase == 'agentic') && 90 || 25 }}
+          path: minimax-deadline-${{ github.run_id }}
+          sparse-checkout: test/ci_system/minimax_deadline.py
+          sparse-checkout-cone-mode: false
+      - name: Arm container cleanup deadline
+        if: inputs.operation == 'arm'
         env:
-          BRINGUP_PHASE: ${{ inputs.phase }}
-          MINIMAX_IMAGE: ${{ inputs.image }}
+          STOP_AT: ${{ inputs.stop_at }}
+          SOURCE: minimax-deadline-${{ github.run_id }}/test/ci_system/minimax_deadline.py
         run: |
-          bash test/ci_system/minimax_amd_prepare.sh "$BRINGUP_PHASE" setup
-      - name: Validate MiniMax kernels and model construction
-        if: inputs.phase != '' && inputs.phase != 'inventory' && inputs.phase != 'stack'
-        timeout-minutes: ${{ (inputs.phase == 'smoke' || inputs.phase == 'accuracy' || inputs.phase == 'benchmark' || inputs.phase == 'paths' || inputs.phase == 'profile' || inputs.phase == 'long_context' || inputs.phase == 'agentic_paths' || inputs.phase == 'agentic') && (inputs.phase == 'agentic' && 180 || 120) || 35 }}
-        env:
-          BRINGUP_PHASE: ${{ inputs.phase }}
-          MINIMAX_IMAGE: ${{ inputs.image }}
+          python3 "$SOURCE" --deadline "$STOP_AT" --output "$RUNNER_WORKSPACE/.minimax-deadline-dec15"
+      - name: Inspect timer and container status
         run: |
-          bash test/ci_system/minimax_amd_prepare.sh "$BRINGUP_PHASE" tests
-      - name: Save preparation and kernel results
-        if: always() && inputs.phase != '' && inputs.phase != 'inventory'
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: minimax-${{ inputs.runner_label || 'mi350x-02' }}-${{ inputs.phase }}-${{ github.run_id }}
-          path: ${{ steps.verify_runner.outputs.results_dir }}
-          if-no-files-found: error
-          retention-days: 14
-      - name: Preserve compact reports in logs if artifact storage is unavailable
-        if: always()
-        run: |
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-          root = Path(os.environ['RUNNER_WORKSPACE']) / '.minimax-results' / os.environ['GITHUB_RUN_ID']
-          inventory = Path(os.environ['RUNNER_TEMP']) / f"minimax-{os.environ['MINIMAX_RUNNER_LABEL']}-inventory.json"
-          paths = [inventory] + [root / name for name in (
-              'kernel-results.json', 'chat-results.json', 'benchmark-plan.json',
-              'benchmark-summary.json', 'kernel-summary.json', 'server-command.json',
-              'profile-command.json', 'profile-start.json', 'path-results.json',
-              'accuracy-summary.json', 'accuracy-plan.json', 'dspark-results.json', 'long-context-results.json', 'agentic-path-results.json', 'agentic-summary.json', 'agentic-dataset.json', 'agentic-command.json', 'gemm-results.json')]
-          for path in paths:
-              if path.is_file():
-                  print('MINIMAX_REPORT ' + json.dumps({'name': path.name, 'data': json.loads(path.read_text())}))
-          print(f'Full logs and traces remain on the runner at {root}')
-          PY
-      - name: Remove this run's container after completion or cancellation
-        if: always() && steps.verify_runner.outcome == 'success' && inputs.phase != 'inventory'
-        run: |
-          set -euo pipefail
-          container="ts-minimax-kernels-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          if docker container inspect "$container" >/dev/null 2>&1; then
-            docker rm --force "$container"
+          cat "$RUNNER_WORKSPACE/.minimax-deadline-dec15/status.json"
+          docker ps --format '{{.Names}}' | awk '/^ts-minimax/'
+          if [ -f "$RUNNER_WORKSPACE/.minimax-deadline-dec15/gpu-after.json" ]; then
+            cat "$RUNNER_WORKSPACE/.minimax-deadline-dec15/gpu-after.json"
           fi
-  profiler-probe:
-    if: inputs.phase == 'profiler_probe'
-    name: MiniMax ROCm profiler probe
-    runs-on: [self-hosted, linux, x64, '${{ inputs.runner_label }}']
-    timeout-minutes: 10
-    env:
-      MINIMAX_IMAGE: ${{ inputs.image }}
-      EXPECTED_RUNNER: ${{ inputs.runner_label == 'mi355x' && 'tokenspeed-mi355x-01' || 'tokenspeed-mi350x-02' }}
-    steps:
-      - name: Verify the intended host runner
-        id: verify_runner
-        run: |
-          set -euo pipefail
-          [[ "$RUNNER_NAME" == "$EXPECTED_RUNNER" ]] || {
-            echo "Runner mismatch: $RUNNER_NAME; expected $EXPECTED_RUNNER"
-            exit 1
-          }
-          echo "results_root=$RUNNER_WORKSPACE/.minimax-results" >> "$GITHUB_OUTPUT"
-          echo "results_dir=$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Check GPU tracing with a small matrix workload
-        timeout-minutes: 5
-        run: |
-          set -euo pipefail
-          [[ "$RUNNER_NAME" == "$EXPECTED_RUNNER" ]]
-          result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID"
-          mkdir -p "$result_dir"
-          base_image_id=$(docker image inspect "$MINIMAX_IMAGE" --format '{{.Id}}')
-          read -r dockerfile_hash _ < <(sha256sum test/ci_system/minimax_amd_runtime.Dockerfile)
-          runtime_image="ts-minimax-runtime-base:${base_image_id#sha256:}-${dockerfile_hash:0:12}"
-          environment_dir="$RUNNER_WORKSPACE/.minimax-env-${base_image_id#sha256:}"
-          [[ -x "$environment_dir/kernel/bin/python" ]]
-          docker image inspect "$runtime_image" >/dev/null
-          container="ts-minimax-profiler-probe-$GITHUB_RUN_ID"
-          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
-          groups=()
-          for device in /dev/kfd /dev/dri/renderD*; do
-            groups+=(--group-add "$(stat -c %g "$device")")
-          done
-          docker run --rm --name "$container" --user "$(id -u):$(id -g)" \
-            "${groups[@]}" --device /dev/kfd --device /dev/dri --shm-size 1g \
-            --mount "type=bind,src=$GITHUB_WORKSPACE/test/ci_system/minimax_amd_profiler_probe.py,dst=/probe.py,readonly" \
-            --mount "type=bind,src=$GITHUB_WORKSPACE/test/ci_system/minimax_amd_profiler_workload.py,dst=/minimax_amd_profiler_workload.py,readonly" \
-            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/runtime-src,readonly" \
-            --mount "type=bind,src=$environment_dir,dst=/runner-env" \
-            --mount "type=bind,src=$result_dir,dst=/results" \
-            --env HSA_TOOLS_DISABLE_REGISTER=0 --env PYTHONUNBUFFERED=1 \
-            --env PYTHONPATH=/runtime-src/python:/runtime-src/tokenspeed-kernel/python:/runtime-src/tokenspeed-kernel-amd/python \
-            --env XDG_CACHE_HOME=/tmp/xdg-cache --env TRITON_CACHE_DIR=/runner-env/triton-cache \
-            --env AITER_JIT_DIR=/runner-env/aiter-jit --env AITER_ROOT_DIR=/runner-env/aiter-cpp \
-            --entrypoint bash "$runtime_image" -ec '
-              source /runner-env/kernel/bin/activate
-              c++ -std=c++17 -shared -fPIC -pthread /runtime-src/test/ci_system/minimax_amd_profiler_worker.cpp -o /tmp/minimax-profiler-worker.so
-              saver_binary=$(python -c "from torch_memory_saver.utils import get_binary_path_from_package; print(get_binary_path_from_package(\"torch_memory_saver_hook_mode_preload\"))")
-              ldd "$saver_binary" > /results/allocator-libraries.txt
-              for allocator in none preload; do
-                if [[ "$allocator" == preload ]]; then
-                  export LD_PRELOAD="$saver_binary"
-                else
-                  unset LD_PRELOAD
-                fi
-                for initialize_on_main in 0 1; do
-                  for execution in eager graph; do
-                    KINETO_LOG_LEVEL=0 python /probe.py --output "/results/$allocator" --bootstrap host --all-threads 1 --registration ts --profile-thread native --native-worker-library /tmp/minimax-profiler-worker.so --initialize-on-main "$initialize_on_main" --with-stack 0 --runtime-import tokenspeed.runtime.engine.rust_host --workload triton --execution "$execution"
-                  done
-                done
-              done
-            '
-      - name: Save profiler probe evidence
-        if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: minimax-${{ inputs.runner_label }}-profiler-probe-${{ github.run_id }}
-          path: ${{ steps.verify_runner.outputs.results_dir }}
-          if-no-files-found: error
-          retention-days: 7
-
-  checkpoint-download:
-    if: inputs.phase == 'download'
-    name: MiniMax checkpoint download
-    runs-on: [self-hosted, linux, x64, '${{ inputs.runner_label }}']
-    timeout-minutes: 190
-    env:
-      EXPECTED_RUNNER: tokenspeed-mi350x-02
-      MODEL_CACHE: ${{ inputs.model_cache }}
-    steps:
-      - name: Verify the intended host runner
-        id: verify_runner
-        run: |
-          set -euo pipefail
-          [[ "$RUNNER_NAME" == "$EXPECTED_RUNNER" ]]
-          [[ -n "$MODEL_CACHE" ]]
-          echo "results_dir=$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Stage the pinned checkpoint in the writable cache
-        run: |
-          set -euo pipefail
-          environment="$RUNNER_WORKSPACE/.minimax-download-env"
-          result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID"
-          mkdir -p "$result_dir"
-          python3 -m venv "$environment"
-          "$environment/bin/python" -m pip install 'huggingface_hub>=1.0,<2'
-          export HF_XET_CACHE="$RUNNER_WORKSPACE/.minimax-xet-cache"
-          export HF_XET_CHUNK_CACHE_SIZE_BYTES=0
-          export HF_XET_HIGH_PERFORMANCE=1
-          timeout 10800 "$environment/bin/python" test/ci_system/minimax_amd_checkpoint.py \
-            download --cache-dir "$MODEL_CACHE" --reuse-cache /data/hf_cache/hub \
-            --output "$result_dir/checkpoint.json"
-      - name: Save checkpoint readiness
+      - name: Preserve timer evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: minimax-checkpoint-${{ github.run_id }}
-          path: ${{ steps.verify_runner.outputs.results_dir }}
+          name: minimax-stop-timer-${{ github.run_id }}
+          path: ${{ runner.workspace }}/.minimax-deadline-dec15/
           if-no-files-found: warn
-          retention-days: 14
