@@ -623,6 +623,52 @@ class GemmaRMSNorm(torch.nn.Module):
             return result[0], result[1], None
         return result, None, None
 
+    def forward_with_moe_combine_allreduce_fusion(
+        self,
+        rank: int,
+        group: tuple[int, ...],
+        route_outputs: torch.Tensor,
+        route_weights: torch.Tensor,
+        shared_outputs: torch.Tensor | None,
+        residual: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor] | None:
+        """``RMSNorm.forward_with_moe_combine_allreduce_fusion`` for GemmaRMSNorm.
+
+        Finalizes a MoE layer's deferred routes, all-reduces them, adds the
+        residual and normalizes, in one launch (see ``DeferredMoECombine``).
+        The kernel's gamma is ``gemma_weight`` (``1 + weight``), so it computes
+        ``x * (1 + weight)`` like ``forward``. Returns ``(normed, residual_out)``,
+        or None when no such kernel serves the group; the caller then
+        finalizes the routes and takes ``forward_with_allreduce_fusion``.
+        """
+        if len(group) <= 1:
+            return None
+        if quantized_allreduce_selected(residual.shape[0]):
+            return quantized_moe_combine_allreduce_residual_rmsnorm(
+                route_outputs,
+                route_weights,
+                shared_outputs,
+                residual,
+                self.gemma_weight,
+                _get_process_group(group),
+                self.variance_epsilon,
+                quantization=global_server_args_dict["allreduce_quantization"],
+                group_size=QUANTIZED_ALL_REDUCE_GROUP_SIZE,
+                fp8_out=None,
+                fp8_scales_out=None,
+            )
+        return moe_combine_allreduce_residual_rmsnorm(
+            route_outputs,
+            route_weights,
+            shared_outputs,
+            residual,
+            self.gemma_weight,
+            rank,
+            _get_process_group(group),
+            self.variance_epsilon,
+            global_server_args_dict["comm_fusion_max_num_tokens"],
+        )
+
     def forward_with_reducescatter_fusion(
         self,
         rank: int,

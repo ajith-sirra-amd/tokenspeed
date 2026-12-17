@@ -607,3 +607,30 @@ def test_glm53_flash_fp8_keeps_the_separate_shared_expert() -> None:
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, *sys.argv[1:]]))
+
+
+def _block_fusions(*names: MoEBlockFusion) -> MoEBlock:
+    """A BF16 block with a separate shared expert and the given fusions."""
+    return _block(names, alt_stream=None)
+
+
+@torch.no_grad()
+def test_defers_combine_takes_a_separate_shared_expert_only_when_asked() -> None:
+    """The fused all-reduce adds a separate shared expert's rows itself when
+    the block opts into ``SHARED_ADD_IN_ALLREDUCE``; otherwise a block with
+    a separate shared expert keeps its combine. The BF16 reference kernel
+    does not declare a slot-sum finalize, so the kernel side is faked."""
+    plain = _block_fusions(MoEBlockFusion.COMBINE_IN_ALLREDUCE)
+    shared_add = _block_fusions(
+        MoEBlockFusion.COMBINE_IN_ALLREDUCE, MoEBlockFusion.SHARED_ADD_IN_ALLREDUCE
+    )
+    for block in (plain, shared_add):
+        block.experts.plan["supports_deferred_finalize"] = True
+        block.experts.plan["deferred_finalize_is_slot_sum"] = True
+        block.experts.plan["deferred_output_is_token_order"] = True
+    assert not plain.defers_combine(4)
+    assert shared_add.defers_combine(4)
+    assert not shared_add.defers_combine(0)
+    # The shared add needs the combine fusion it rides on.
+    orphan = _block_fusions(MoEBlockFusion.SHARED_ADD_IN_ALLREDUCE)
+    assert not orphan.shared_add_in_allreduce

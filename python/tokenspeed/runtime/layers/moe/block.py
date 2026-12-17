@@ -63,6 +63,12 @@ class MoEBlockFusion(enum.Enum):
     # routed experts' deferred per-route outputs as it reads them
     # (``MoEBlock.forward_deferred_combine``).
     COMBINE_IN_ALLREDUCE = "combine_in_allreduce"
+    # A shared expert that stays a separate launch is added by that same
+    # all-reduce kernel instead of by a ``torch.add`` after the routed
+    # finalize. Its partial rounds to BF16 first, as the add expects, so the
+    # sum is bitwise the finalize followed by the add. Needs
+    # ``COMBINE_IN_ALLREDUCE``.
+    SHARED_ADD_IN_ALLREDUCE = "shared_add_in_allreduce"
 
 
 class MoEBlock(nn.Module):
@@ -114,6 +120,10 @@ class MoEBlock(nn.Module):
         # which also drops ``shared_experts``.
         self.shared_expert_fused = False
         self.combine_in_allreduce = MoEBlockFusion.COMBINE_IN_ALLREDUCE in fusions
+        self.shared_add_in_allreduce = (
+            MoEBlockFusion.SHARED_ADD_IN_ALLREDUCE in fusions
+            and self.combine_in_allreduce
+        )
 
     def router_logits(self, hidden_states: torch.Tensor) -> torch.Tensor:
         """The ``[tokens, experts]`` router logits for ``hidden_states``."""
@@ -224,14 +234,15 @@ class MoEBlock(nn.Module):
         The fused all-reduce computes the experts' own finalize only for
         token-order deferred routes whose finalize is the slot-order sum
         (``MoELayer.deferred_finalize_is_slot_sum``), and needs the shared
-        expert, if any, inside the routed launch.
+        expert, if any, inside the routed launch or, with
+        ``SHARED_ADD_IN_ALLREDUCE``, handed over as its own rows.
         """
         return (
             self.combine_in_allreduce
             and num_tokens > 0
             and self.experts.deferred_finalize_is_slot_sum
             and self.experts.deferred_output_is_token_order
-            and self.shared_experts is None
+            and (self.shared_experts is None or self.shared_add_in_allreduce)
         )
 
     def forward_deferred_combine(
@@ -247,16 +258,26 @@ class MoEBlock(nn.Module):
         finalizes the experts' deferred routes as it reads them. Requires
         ``defers_combine``.
         """
-        topk_output, routing_prepared = self.route(hidden_states)
-        route_outputs, route_weights, row_map = self.experts(
-            hidden_states=hidden_states,
-            topk_output=topk_output,
-            num_global_tokens=num_global_tokens,
-            max_num_tokens_per_gpu=max_num_tokens_per_gpu,
-            do_finalize=False,
-            routing_prepared=routing_prepared,
-            routing_staged=False,
-        )
+        # A separate shared expert (``SHARED_ADD_IN_ALLREDUCE``) forks exactly
+        # as in ``forward``; a block without one keeps the single-stream path.
+        separate_shared = None
+        with self.stream_fork.scope(
+            enable=self.shared_experts is not None and get_is_cuda_graph_phase(),
+            overlap=get_is_capture_mode(),
+        ) as fork:
+            topk_output, routing_prepared = self.route(hidden_states)
+            route_outputs, route_weights, row_map = self.experts(
+                hidden_states=hidden_states,
+                topk_output=topk_output,
+                num_global_tokens=num_global_tokens,
+                max_num_tokens_per_gpu=max_num_tokens_per_gpu,
+                do_finalize=False,
+                routing_prepared=routing_prepared,
+                routing_staged=False,
+            )
+            if self.shared_experts is not None:
+                with fork.branch():
+                    separate_shared = self.shared_experts(hidden_states)
         if row_map is not None:
             raise RuntimeError(
                 "a deferred MoE finalize needs token-order routes with every row "
@@ -268,7 +289,9 @@ class MoEBlock(nn.Module):
             route_outputs=route_outputs[:num_routes],
             route_weights=route_weights,
             shared_outputs=(
-                route_outputs[num_routes:] if self.shared_expert_fused else None
+                route_outputs[num_routes:]
+                if self.shared_expert_fused
+                else separate_shared
             ),
         )
 
