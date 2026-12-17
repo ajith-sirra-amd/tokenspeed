@@ -1,0 +1,24 @@
+# MiniMax index performance qualification
+
+Fork-only harness; excluded from the source PRs. Uses one built ROCm environment
+and pins main, packed-cache and Gluon-scorer source. The only differences are
+the tracked Python files in the two source commits. Each disposable container
+installs the selected files, verifies SHA-256 hashes, removes candidate-only
+files for the main control and clears affected bytecode. Every arm starts a
+fresh TP4 server; compiled dependencies and the model are identical.
+
+Measure main, cache, scorer, then main again. Use 20 waves at C4/C8/C16 for
+8K/1K with 70% shared input prefixes and 128K/1K with fully warmed prompts.
+The latter isolates long-context decode and must be labeled as fully warm.
+Record actual prefix reuse, input/output TPS, TTFT, TPOT, all response token
+counts, GPU samples and the selected kernel. Reuse the Triton cache to avoid
+recompiling unchanged kernels.
+
+DSpark uses the checkpoint block size and synthetic acceptance length 4.04
+in every arm. These are performance measurements, never accuracy evidence.
+No agentic workload is run. TP4/TP8 serving correctness and full GSM8K are
+separate checks. A difference from the historical experimental checkpoint is
+intentional: these measurements qualify the prepared source PRs.
+
+The host admission gate rejects occupied GPUs. Container cleanup is restricted
+to this run's ts-minimax name. Overall measurement time is bounded at 75 minutes.

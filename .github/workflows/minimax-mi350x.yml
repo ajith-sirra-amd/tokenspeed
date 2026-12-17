@@ -1,7 +1,14 @@
 name: MiniMax index performance validation
-run-name: "MI355X MiniMax | PR preparation and kernel checks"
+run-name: "MI355X MiniMax | ${{ inputs.phase }} | TP4 index PR"
 on:
   workflow_dispatch:
+    inputs:
+      phase:
+        description: PR validation phase
+        type: choice
+        required: true
+        default: fixed-length comparison
+        options: [preparation and kernel checks, fixed-length comparison]
 permissions:
   contents: read
 concurrency:
@@ -11,7 +18,7 @@ jobs:
   prepare:
     if: github.repository == 'ajith-sirra-amd/tokenspeed'
     runs-on: [self-hosted, Linux, X64, mi355x]
-    timeout-minutes: 35
+    timeout-minutes: 85
     steps:
       - name: Verify runner
         run: test "$RUNNER_NAME" = tokenspeed-mi355x-01
@@ -19,21 +26,27 @@ jobs:
         with:
           persist-credentials: false
       - name: Prepare reviewed stack and validate index kernels
+        if: inputs.phase == 'preparation and kernel checks'
         timeout-minutes: 30
         run: bash .github/minimax-index-validate.sh
+      - name: Compare main, packed cache and Gluon scorer
+        if: inputs.phase == 'fixed-length comparison'
+        timeout-minutes: 78
+        run: timeout --signal=TERM --kill-after=30 4500 bash .github/minimax-index-perf.sh
       - name: Save validation evidence
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: minimax-index-preparation-${{ github.run_id }}
+          name: minimax-index-perf-${{ github.run_id }}
           path: ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}
           if-no-files-found: error
       - name: Clean this run's container
         if: always()
         run: |
           test "$RUNNER_NAME" = tokenspeed-mi355x-01
-          container="ts-minimax-index-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          if docker container inspect "$container" >/dev/null 2>&1; then
-            docker rm -f "$container"
-          fi
+          for container in "ts-minimax-index-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" "ts-minimax-index-perf-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"; do
+            if docker container inspect "$container" >/dev/null 2>&1; then
+              docker rm -f "$container"
+            fi
+          done
