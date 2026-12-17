@@ -36,6 +36,7 @@ from __future__ import annotations
 import torch
 from tokenspeed_kernel._triton import tl, triton
 from tokenspeed_kernel.ops.attention.dsa._triton.topk import (
+    _RADIX_TOPK_MIN_COLS,
     _fp32_to_ordered_key,
     _ordered_key_to_fp32,
 )
@@ -103,9 +104,18 @@ def _msa_block_topk_kernel(
     tl.store(out + row * stride_o + slots, tl.where(selectable, columns, -1))
 
 
-def msa_block_topk_supported(topk: int) -> bool:
-    """Whether :func:`msa_block_topk` serves a selection size."""
-    return 0 < topk <= MAX_TOPK and topk & (topk - 1) == 0
+def msa_block_topk_supported(max_blocks: int, topk: int) -> bool:
+    """Whether :func:`msa_block_topk` serves a score width and selection size.
+
+    Scores wide enough for the row Top-K's radix path (a padded width of
+    ``_RADIX_TOPK_MIN_COLS``, a 4M-token context) keep that path: this kernel is
+    checked against the sort path only.
+    """
+    return (
+        0 < topk <= MAX_TOPK
+        and topk & (topk - 1) == 0
+        and triton.next_power_of_2(max(max_blocks, topk)) < _RADIX_TOPK_MIN_COLS
+    )
 
 
 def msa_block_topk(
@@ -143,8 +153,11 @@ def msa_block_topk(
         raise ValueError("seq_lens must be a contiguous integer vector")
     if rows_per_request <= 0 or rows != seq_lens.numel() * rows_per_request:
         raise ValueError("score rows must equal requests times rows_per_request")
-    if not msa_block_topk_supported(topk):
-        raise ValueError(f"topk must be a power of two up to {MAX_TOPK}, got {topk}")
+    if not msa_block_topk_supported(max_blocks, topk):
+        raise ValueError(
+            f"unsupported block Top-K: topk={topk} must be a power of two up to "
+            f"{MAX_TOPK} and max_blocks={max_blocks} below the radix threshold"
+        )
     out = torch.empty((rows, topk), dtype=torch.int32, device=scores.device)
     if rows:
         _msa_block_topk_kernel[(rows,)](

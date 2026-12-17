@@ -113,8 +113,11 @@ def test_block_topk_serves_changing_batches_without_compiling():
 def test_block_topk_rejects_unsupported_inputs():
     scores = torch.zeros((4, 64), dtype=torch.float32, device="cuda")
     lengths = torch.full((2,), 128, dtype=torch.int32, device="cuda")
-    with pytest.raises(ValueError, match="power of two"):
+    with pytest.raises(ValueError, match="unsupported block Top-K"):
         msa_block_topk(scores, lengths, topk=12, rows_per_request=2, block_size=_BLOCK)
+    with pytest.raises(ValueError, match="unsupported block Top-K"):
+        wide = torch.zeros((4, 32768), dtype=torch.float32, device="cuda")
+        msa_block_topk(wide, lengths, topk=16, rows_per_request=2, block_size=_BLOCK)
     with pytest.raises(ValueError, match="rows_per_request"):
         msa_block_topk(scores, lengths, topk=16, rows_per_request=3, block_size=_BLOCK)
     with pytest.raises(ValueError, match="FP32"):

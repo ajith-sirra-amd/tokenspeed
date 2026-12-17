@@ -242,7 +242,21 @@ class MoEBlock(nn.Module):
             and num_tokens > 0
             and self.experts.deferred_finalize_is_slot_sum
             and self.experts.deferred_output_is_token_order
-            and (self.shared_experts is None or self.shared_add_in_allreduce)
+            and (self.shared_experts is None or self.separate_shared_add_matches())
+        )
+
+    def separate_shared_add_matches(self) -> bool:
+        """Whether the fused all-reduce can add a separate shared expert's rows
+        and still equal ``forward``.
+
+        The all-reduce rounds the routed sum to BF16 before adding the shared
+        row. ``forward`` does the same where it finalizes and then calls
+        ``torch.add``; where the experts defer to the CUDA finalize that adds the
+        shared row in FP32 with a single rounding, the two differ by one BF16
+        rounding, so the block keeps its own finalize.
+        """
+        return self.shared_add_in_allreduce and not (
+            self.finalize_add_shared and self.experts.supports_deferred_cuda_finalize
         )
 
     def forward_deferred_combine(

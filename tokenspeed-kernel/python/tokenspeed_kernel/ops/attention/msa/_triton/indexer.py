@@ -660,7 +660,7 @@ def minimax_indexer(
             num_stages=2,
         )
 
-    if decode_query_len and msa_block_topk_supported(int(topk)):
+    if decode_query_len and msa_block_topk_supported(max_blocks, int(topk)):
         # The decode score buffer is as wide as the page table, so a long
         # --max-model-len makes it far wider than the live context. Select
         # over each request's visible blocks only; the result equals the

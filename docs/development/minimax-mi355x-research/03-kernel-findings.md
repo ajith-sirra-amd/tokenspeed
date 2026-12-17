@@ -108,6 +108,15 @@ formed before the all-reduce, exactly as before.
 the Lamport chunk workgroups read (about 1.4 us of traffic at C16): 2-3% at
 C4, 1.3-1.6% at C16.
 
+**Found in review and fixed.** An independent read of the diff found that
+on the CUDA-finalize path, which adds a shared row in FP32 and rounds once,
+the all-reduce's round-then-add differs by one BF16 rounding. The block now
+defers a separate shared expert only when `forward` would use the separate
+combine and `torch.add` (`MoEBlock.separate_shared_add_matches`); the AMD
+gluon experts do. The same review made the block Top-K defer to the row
+Top-K's radix path for score widths of 32,768 and up, which it was not
+checked against.
+
 **Conditions and risks.**
 
 - Applies only where `should_fuse` is true (decode rows within
