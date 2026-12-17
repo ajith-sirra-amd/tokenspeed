@@ -8,7 +8,7 @@ on:
         type: choice
         required: true
         default: fixed-length comparison
-        options: [preparation and kernel checks, fixed-length comparison, Gluon and main repeat, prefill split validation, serving TP4 TP8, full GSM8K, PR accuracy and throughput]
+        options: [preparation and kernel checks, fixed-length comparison, Gluon and main repeat, prefill split validation, serving TP4 TP8, full GSM8K, PR accuracy and throughput, PR runtime regressions]
       source_arm:
         description: Source for serving and accuracy qualification
         type: choice
@@ -92,6 +92,10 @@ jobs:
         if: inputs.phase == 'PR accuracy and throughput'
         timeout-minutes: 38
         run: bash .github/minimax-index-perf.sh prefill
+      - name: Check current PR runtime and allocator regressions
+        if: inputs.phase == 'PR runtime regressions'
+        timeout-minutes: 12
+        run: bash .github/minimax-index-runtime.sh
       - name: Save validation evidence
         if: always()
         continue-on-error: true
