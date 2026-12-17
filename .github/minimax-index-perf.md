@@ -50,3 +50,9 @@ a 95% floor. Select the exact source arm explicitly. GSM8K uses real DSpark
 acceptance, never synthetic acceptance. Both modes reuse the measured image
 and verify the source overlay and checkpoint. Serving checks use eight GPUs;
 accuracy uses four. All cleanup is restricted to this run's ts-minimax container.
+
+The full main evaluation in run 50034201297 finished with 1,278/1,319 correct.
+Its post-processing failed because EvalScope serializes reasoning/text content
+as blocks. The auditor now accepts both text strings and text blocks while
+rejecting empty final answers. Candidate accuracy runs copy and recount the
+saved baseline evidence, preserving its run ID without repeating GPU inference.

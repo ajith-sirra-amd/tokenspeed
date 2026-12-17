@@ -29,6 +29,14 @@ QUESTIONS = 1319
 THRESHOLD = 0.95
 
 
+def prediction_text(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(part["text"] for part in content if part["type"] == "text")
+    raise ValueError("Unsupported prediction content")
+
+
 def audit(reviews, predictions, report):
     expected = set(range(QUESTIONS))
     for rows in (reviews, predictions):
@@ -47,7 +55,7 @@ def audit(reviews, predictions, report):
         output = row["model_output"]
         if output["error"] or not output["choices"]:
             raise ValueError("Failed model prediction")
-        if not output["choices"][0]["message"]["content"].strip():
+        if not prediction_text(output["choices"][0]["message"]["content"]).strip():
             raise ValueError("Empty model prediction")
     correct = int(sum(scores))
     fraction = correct / QUESTIONS

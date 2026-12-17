@@ -35,6 +35,14 @@ image=$(cat "$RUNNER_WORKSPACE/.minimax-index-perf/image.txt")
 [[ "$image" == sha256:* ]]
 docker image inspect "$image" --format '{{.Id}}' > "$result_dir/image.txt"
 git rev-parse HEAD > "$result_dir/harness-sha.txt"
+if [[ "$mode" == accuracy && "$arm" != main ]]; then
+    # The baseline evaluation completed; only its old audit parser failed.
+    # Recount its saved answers without spending GPU time repeating inference.
+    baseline="$RUNNER_WORKSPACE/.minimax-results/50034201297/main-accuracy"
+    cp -a "$baseline" "$result_dir/main-accuracy"
+    printf '%s\n' 50034201297 > "$result_dir/baseline-run.txt"
+    python3 .github/minimax-index-gsm8k-audit.py "$result_dir/main-accuracy/evalscope"
+fi
 for source in d96e6f140695e015225b51c2a1b814a5555ae000 7e08e3d5439c309950fff8d9b41b5409db9a9562 ea05c520f29d5fd534fc55307853db711f30e445 f3777579ff17c82d67ec557faa5901faa4e4e69c; do
     if ! git cat-file -e "$source^{commit}"; then
         git fetch --depth 1 origin "$source"
