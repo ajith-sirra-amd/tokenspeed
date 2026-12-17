@@ -18,7 +18,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Experimental native MXFP4 MSA scoring; not registered in serving."""
+"""Native MXFP4 MSA index storage and scaled-MFMA scoring on gfx950."""
 
 import torch
 from tokenspeed_kernel_amd._triton import gl, gluon, triton
@@ -52,7 +52,9 @@ def _store_metadata(grid, kernel, args):
 
 
 @gluon.jit(launch_metadata=_store_metadata)
-def gluon_msa_mxfp4_store_gfx950(source, cache, rows, stride_source, stride_cache):
+def gluon_msa_mxfp4_store_gfx950(
+    source, cache, slots, rows, stride_source, stride_cache, SCATTER: gl.constexpr
+):
     layout: gl.constexpr = gl.BlockedLayout([1, 8], [4, 16], [4, 1], [1, 0])
     r = gl.program_id(0).to(gl.int64) * 16 + gl.arange(
         0, 16, layout=gl.SliceLayout(1, layout)
@@ -74,13 +76,18 @@ def gluon_msa_mxfp4_store_gfx950(source, cache, rows, stride_source, stride_cach
         0, 16, layout=gl.SliceLayout(1, sl)
     )
     sd = gl.arange(0, 4, layout=gl.SliceLayout(0, sl))
+    if SCATTER:
+        pslot = gl.load(slots + pr, mask=pr < rows, other=0).to(gl.int64)
+        sslot = gl.load(slots + sr, mask=sr < rows, other=0).to(gl.int64)
+    else:
+        pslot, sslot = pr, sr
     gl.store(
-        cache + pr[:, None] * stride_cache + pd[None, :],
+        cache + pslot[:, None] * stride_cache + pd[None, :],
         packed,
         mask=(pr < rows)[:, None],
     )
     gl.store(
-        cache + sr[:, None] * stride_cache + 64 + sd[None, :],
+        cache + sslot[:, None] * stride_cache + 64 + sd[None, :],
         scales,
         mask=(sr < rows)[:, None],
     )
@@ -92,9 +99,11 @@ def store_mxfp4(source, cache):
     gluon_msa_mxfp4_store_gfx950[(triton.cdiv(source.shape[0], 16),)](
         source,
         cache,
+        None,
         source.shape[0],
         source.stride(0),
         cache.stride(0),
+        SCATTER=False,
         num_warps=4,
     )
 
@@ -218,7 +227,18 @@ def gluon_msa_mxfp4_decode_scores_gfx950(
 
 
 def launch_native_scores(
-    query, cache, scores, table, lengths, *, width, chunks, query_format, initial, local
+    query,
+    cache,
+    scores,
+    table,
+    lengths,
+    *,
+    width,
+    chunks,
+    query_format,
+    initial,
+    local,
+    scale
 ):
     assert query.dtype == torch.bfloat16 and query.shape[-1] == 128
     assert query_format in ("e2m1", "e4m3")
@@ -233,7 +253,7 @@ def launch_native_scores(
         scores,
         table,
         lengths,
-        128**-0.5,
+        scale,
         width,
         table.shape[1],
         query.stride(0),
@@ -386,3 +406,118 @@ def launch_nvfp4_fp8_scores(query, cache, scores, table, lengths, *, width, chun
         LOCAL_BLOCKS=1,
         num_warps=4,
     )
+
+
+def launch_gluon_msa_mxfp4_store_gfx950(source, cache, slots):
+    """Quantize BF16 key rows into caller-owned paged cache slots."""
+    if (
+        source.ndim != 2
+        or source.shape[1] != 128
+        or source.dtype != torch.bfloat16
+        or source.stride(-1) != 1
+    ):
+        raise ValueError("MXFP4 storage requires channel-dense BF16 [tokens,128] keys")
+    if (
+        cache.ndim != 2
+        or cache.shape[1] != 68
+        or cache.dtype != torch.uint8
+        or cache.stride(-1) != 1
+    ):
+        raise ValueError("MXFP4 cache must be uint8 [slots,68] with dense bytes")
+    if (
+        slots.ndim != 1
+        or slots.numel() != source.shape[0]
+        or not slots.is_contiguous()
+        or slots.dtype not in (torch.int32, torch.int64)
+    ):
+        raise ValueError("Slot mapping must be a contiguous integer vector over tokens")
+    if source.device != cache.device or slots.device != source.device:
+        raise ValueError("Keys, cache and slots must share a device")
+    if source.shape[0]:
+        gluon_msa_mxfp4_store_gfx950[(triton.cdiv(source.shape[0], 16),)](
+            source,
+            cache,
+            slots,
+            source.shape[0],
+            source.stride(0),
+            cache.stride(0),
+            SCATTER=True,
+            num_warps=4,
+        )
+
+
+def launch_gluon_msa_mxfp4_decode_scores_gfx950(
+    index_q,
+    index_k_cache,
+    scores,
+    block_table,
+    seq_lens,
+    *,
+    decode_query_len,
+    scale,
+    init_blocks,
+    local_blocks,
+    chunks
+):
+    """Score E2M1/E8M0 key rows with per-32 MXFP8 queries; allocate no storage."""
+    if (
+        index_q.ndim != 3
+        or index_q.dtype != torch.bfloat16
+        or index_q.shape[-1] != 128
+        or index_q.stride(-1) != 1
+    ):
+        raise ValueError("Queries must have dense BF16 128-channel heads")
+    if decode_query_len <= 0 or chunks <= 0 or init_blocks < 0 or local_blocks < 0:
+        raise ValueError("Invalid query width, partition or forced block counts")
+    if (
+        seq_lens.ndim != 1
+        or not seq_lens.is_contiguous()
+        or seq_lens.dtype not in (torch.int32, torch.int64)
+    ):
+        raise ValueError("Sequence lengths must be a contiguous integer vector")
+    if (
+        block_table.ndim != 2
+        or block_table.shape[0] != seq_lens.numel()
+        or block_table.shape[1] <= 0
+        or block_table.stride(-1) != 1
+        or block_table.dtype not in (torch.int32, torch.int64)
+    ):
+        raise ValueError("Page table must have one dense integer row per request")
+    if index_q.shape[0] != seq_lens.numel() * decode_query_len or index_q.shape[1] <= 0:
+        raise ValueError("Queries must match requests times query width")
+    if (
+        index_k_cache.ndim != 3
+        or index_k_cache.dtype != torch.uint8
+        or index_k_cache.shape[1:] != (128, 68)
+        or index_k_cache.stride(-1) != 1
+    ):
+        raise ValueError(
+            "MXFP4 cache must contain channel-dense uint8 [pages,128,68] rows"
+        )
+    if (
+        scores.shape != (*index_q.shape[:2], block_table.shape[1])
+        or scores.dtype != torch.float32
+        or scores.stride(-1) != 1
+    ):
+        raise ValueError(
+            "Scores must be FP32 and match query rows, heads and table width"
+        )
+    if any(
+        t.device != index_q.device
+        for t in (index_k_cache, scores, block_table, seq_lens)
+    ):
+        raise ValueError("Scoring tensors must share a device")
+    if seq_lens.numel():
+        launch_native_scores(
+            index_q,
+            index_k_cache,
+            scores,
+            block_table,
+            seq_lens,
+            width=decode_query_len,
+            scale=scale,
+            chunks=chunks,
+            query_format="e4m3",
+            initial=init_blocks,
+            local=local_blocks,
+        )

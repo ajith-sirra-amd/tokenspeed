@@ -5253,3 +5253,9 @@ and reused across the key blocks assigned to a program. FP32 scores retain
 per-query causality and forced-block semantics. This experimental provider
 is not registered in serving. Synthetic top-16 agreement is a diagnostic,
 not a model-accuracy result or an end-to-end performance claim.
+
+The experimental MSA MXFP4 serving provider uses 68-byte index rows and
+registers slot-scatter storage and FP8-query/FP4-key decode scoring on gfx950.
+Its cache and score storage are caller owned. Prefill reads the same per-32
+E8M0 scale bytes through the portable scorer; no persistent workspace is
+allocated by these providers. Full serving accuracy remains to be qualified.

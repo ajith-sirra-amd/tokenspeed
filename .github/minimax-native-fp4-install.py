@@ -25,6 +25,7 @@ import shutil
 from pathlib import Path
 
 for package, relative in (
+    ("tokenspeed", "python/tokenspeed"),
     ("tokenspeed_kernel", "tokenspeed-kernel/python/tokenspeed_kernel"),
     ("tokenspeed_kernel_amd", "tokenspeed-kernel-amd/python/tokenspeed_kernel_amd"),
 ):

@@ -239,6 +239,7 @@ def main():
                                 lengths,
                                 width=width,
                                 chunks=chunks,
+                                scale=128**-0.5,
                                 query_format=fmt,
                                 initial=1,
                                 local=1,

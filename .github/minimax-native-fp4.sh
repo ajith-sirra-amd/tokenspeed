@@ -25,5 +25,7 @@ docker run --rm --name "$container" \
     bash -c 'set -euo pipefail
       python3 /candidate/.github/minimax-native-fp4-install.py
       cd /candidate
-      python3 .github/minimax-native-fp4-repeat.py
+      python3 -m pytest -q tokenspeed-kernel/test/amd/gfx950/ops/attention/test_gluon_msa_mxfp4_indexer.py tokenspeed-kernel/test/ops/test_msa_nvfp4_index.py tokenspeed-kernel/test/amd/gfx950/ops/attention/test_gluon_msa_nvfp4_indexer.py --junitxml=/results/kernels.xml
+      python3 -m pytest -q test/runtime/models/test_minimax_m3.py -k index_cache --junitxml=/results/config.xml
+      python3 -m pytest -q test/runtime/test_msa_index_cache_memory_saver.py --junitxml=/results/release-resume.xml
     ' 2>&1 | tee "$result_dir/experiment.log"
