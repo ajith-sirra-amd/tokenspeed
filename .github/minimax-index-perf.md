@@ -36,3 +36,10 @@ comparison whose main/cache results have already completed; keep both run links
 and check the image, source and checkpoint fingerprints before combining them.
 GPU admission polls every 10 seconds during cleanup, with the same 120-second
 limit and ownership/memory checks.
+
+The `prefill split validation` phase tests a separate experimental source revision
+that partitions packed-cache prefill key blocks. It first runs the index-kernel
+suite, including exact ragged-score and graph-replay checks, and starts a fresh
+server only if those pass. Workloads and server settings match the completed
+main/cache/Gluon comparison. Keep the experiment out of the public PR branches
+until GPU correctness, throughput and full-model accuracy have been reviewed.

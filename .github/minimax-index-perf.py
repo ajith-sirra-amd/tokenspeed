@@ -31,6 +31,7 @@ import shutil
 import signal
 import statistics
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -367,11 +368,26 @@ def sample_gpu(output, stop):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--arm", choices=["main", "cache", "scorer"], required=True)
+    parser.add_argument(
+        "--arm", choices=["main", "cache", "scorer", "prefill"], required=True
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     select_arm(args.arm, args.output, Path("/arms"))
+    if args.arm == "prefill":
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-v",
+                "tokenspeed-kernel/test/ops/test_msa_nvfp4_index.py",
+                f"--junitxml={args.output / 'prefill-kernels.xml'}",
+            ],
+            check=True,
+            timeout=300,
+        )
     verify_model(args.output)
     # Pinned performance setting, already validated for this checkpoint.
     command = server_command(args.arm, steps=7)
@@ -407,11 +423,14 @@ def main():
             benchmark(args.output, tokenizer)
             text = (args.output / "server.log").read_text()
             if (
-                args.arm == "scorer"
+                args.arm in ("scorer", "prefill")
                 and "gluon_msa_nvfp4_decode_scores_gfx950" not in text
             ):
                 raise ValueError("Gluon scorer selection was not observed")
-            if args.arm != "scorer" and "gluon_msa_nvfp4_decode_scores_gfx950" in text:
+            if (
+                args.arm not in ("scorer", "prefill")
+                and "gluon_msa_nvfp4_decode_scores_gfx950" in text
+            ):
                 raise ValueError("Gluon scorer leaked into the control arm")
         finally:
             stop.set()

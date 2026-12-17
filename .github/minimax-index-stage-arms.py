@@ -30,6 +30,7 @@ ARMS = {
     "main": "d96e6f140695e015225b51c2a1b814a5555ae000",
     "cache": "7e08e3d5439c309950fff8d9b41b5409db9a9562",
     "scorer": "ea05c520f29d5fd534fc55307853db711f30e445",
+    "prefill": "f3777579ff17c82d67ec557faa5901faa4e4e69c",
 }
 PREFIXES = (
     "python/tokenspeed/",
@@ -40,9 +41,16 @@ PREFIXES = (
 
 def main():
     output = Path(sys.argv[1])
-    changed = subprocess.check_output(
-        ["git", "diff", "--name-only", ARMS["main"], ARMS["scorer"]], text=True
-    ).splitlines()
+    changed = sorted(
+        set().union(
+            *(
+                subprocess.check_output(
+                    ["git", "diff", "--name-only", ARMS["main"], sha], text=True
+                ).splitlines()
+                for sha in ARMS.values()
+            )
+        )
+    )
     files = [
         path
         for path in changed

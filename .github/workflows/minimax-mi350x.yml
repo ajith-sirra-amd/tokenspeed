@@ -8,7 +8,7 @@ on:
         type: choice
         required: true
         default: fixed-length comparison
-        options: [preparation and kernel checks, fixed-length comparison, Gluon and main repeat]
+        options: [preparation and kernel checks, fixed-length comparison, Gluon and main repeat, prefill split validation]
 permissions:
   contents: read
 concurrency:
@@ -52,20 +52,24 @@ jobs:
           path: ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}/cache
           if-no-files-found: error
       - name: Measure Gluon scorer
-        if: inputs.phase != 'preparation and kernel checks'
+        if: inputs.phase == 'fixed-length comparison' || inputs.phase == 'Gluon and main repeat'
         timeout-minutes: 38
         run: bash .github/minimax-index-perf.sh scorer
       - name: Save Gluon measurements
-        if: inputs.phase != 'preparation and kernel checks'
+        if: inputs.phase == 'fixed-length comparison' || inputs.phase == 'Gluon and main repeat'
         uses: actions/upload-artifact@v4
         with:
           name: minimax-index-scorer-${{ github.run_id }}
           path: ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}/scorer
           if-no-files-found: error
       - name: Repeat main to check drift
-        if: inputs.phase != 'preparation and kernel checks'
+        if: inputs.phase == 'fixed-length comparison' || inputs.phase == 'Gluon and main repeat'
         timeout-minutes: 38
         run: bash .github/minimax-index-perf.sh main-repeat
+      - name: Validate partitioned prefill scores and measure fixed lengths
+        if: inputs.phase == 'prefill split validation'
+        timeout-minutes: 38
+        run: bash .github/minimax-index-perf.sh prefill
       - name: Save validation evidence
         if: always()
         continue-on-error: true

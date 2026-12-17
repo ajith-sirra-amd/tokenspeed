@@ -24,7 +24,7 @@ set -Eeuo pipefail
 [[ "$RUNNER_NAME" == tokenspeed-mi355x-01 ]]
 phase=$1
 case "$phase" in
-    main|cache|scorer|main-repeat) ;;
+    main|cache|scorer|main-repeat|prefill) ;;
     *) printf 'Unknown comparison phase: %s\n' "$phase" >&2; exit 2 ;;
 esac
 result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID"
@@ -34,12 +34,18 @@ image=$(cat "$RUNNER_WORKSPACE/.minimax-index-perf/image.txt")
 [[ "$image" == sha256:* ]]
 docker image inspect "$image" --format '{{.Id}}' > "$result_dir/image.txt"
 [[ -f /share_nfs/models/MiniMaxAI/MiniMax-M3.1-Flash/model.safetensors.index.json ]]
-for source in d96e6f140695e015225b51c2a1b814a5555ae000 7e08e3d5439c309950fff8d9b41b5409db9a9562 ea05c520f29d5fd534fc55307853db711f30e445; do
+for source in d96e6f140695e015225b51c2a1b814a5555ae000 7e08e3d5439c309950fff8d9b41b5409db9a9562 ea05c520f29d5fd534fc55307853db711f30e445 f3777579ff17c82d67ec557faa5901faa4e4e69c; do
     if ! git cat-file -e "$source^{commit}"; then
         git fetch --depth 1 origin "$source"
     fi
 done
 python3 .github/minimax-index-stage-arms.py "$result_dir/arms"
+test_mount=()
+if [[ "$phase" == prefill ]]; then
+    prefill_source=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["arms"]["prefill"]["sha"])' "$result_dir/arms/manifest.json")
+    git show "$prefill_source:tokenspeed-kernel/test/ops/test_msa_nvfp4_index.py" > "$result_dir/prefill-test.py"
+    test_mount=(--mount "type=bind,src=$result_dir/prefill-test.py,dst=/workspace/tokenspeed-kernel/test/ops/test_msa_nvfp4_index.py,readonly")
+fi
 container="ts-minimax-index-perf-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
@@ -50,6 +56,7 @@ arm="${phase%-repeat}"
 mkdir -p "$result_dir/$phase"
 python3 .github/minimax-host-admission.py --output "$result_dir/$phase/admission.json" --wait-seconds 120
 docker run --rm --name "$container" \
+    "${test_mount[@]}" \
     --device /dev/kfd --device /dev/dri --shm-size 32g \
     --mount 'type=bind,src=/share_nfs/models,dst=/models,readonly' \
     --mount "type=bind,src=$result_dir,dst=/results" \
