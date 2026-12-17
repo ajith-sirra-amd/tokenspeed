@@ -7,7 +7,7 @@ installs the selected files, verifies SHA-256 hashes, removes candidate-only
 files for the main control and clears affected bytecode. Every arm starts a
 fresh TP4 server; compiled dependencies and the model are identical.
 
-Measure main, cache, scorer, then main again. Use 20 waves at C4/C8/C16 for
+Measure main, cache, scorer, then main again. Use five measured waves at C4/C8/C16 for
 8K/1K with 70% shared input prefixes and 128K/1K with fully warmed prompts.
 The latter isolates long-context decode and must be labeled as fully warm.
 Record actual prefix reuse, input/output TPS, TTFT, TPOT, all response token
@@ -22,3 +22,7 @@ intentional: these measurements qualify the prepared source PRs.
 
 The host admission gate rejects occupied GPUs. Container cleanup is restricted
 to this run's ts-minimax name. Overall measurement time is bounded at 75 minutes.
+
+Five waves screen all workload/concurrency points within the GPU reservation.
+Use the main repeat to detect drift and add targeted repeats only if the observed
+variance or uplift needs resolution. Do not extend every point indiscriminately.

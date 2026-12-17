@@ -287,7 +287,7 @@ def benchmark(output, tokenizer):
         "complete": False,
         "tp": 4,
         "concurrencies": [4, 8, 16],
-        "waves": 20,
+        "waves": 5,
         "output_tokens": 1024,
         "synthetic_acceptance_length": 4.04,
         "accuracy_evidence": False,
