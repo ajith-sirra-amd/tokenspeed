@@ -1,0 +1,37 @@
+name: MiniMax native FP4 experiment
+run-name: "MI355X MiniMax | native FP4 scorer trial"
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: minimax-mi355x-bringup
+  cancel-in-progress: false
+jobs:
+  native-fp4:
+    if: github.repository == 'ajith-sirra-amd/tokenspeed'
+    runs-on: [self-hosted, Linux, X64, mi355x]
+    timeout-minutes: 25
+    steps:
+      - name: Verify runner
+        run: test "$RUNNER_NAME" = tokenspeed-mi355x-01
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test and measure native FP4 scoring
+        timeout-minutes: 20
+        run: bash .github/minimax-native-fp4.sh
+      - name: Save results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: minimax-native-fp4-${{ github.run_id }}
+          path: ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}
+          if-no-files-found: error
+      - name: Clean this run's container
+        if: always()
+        run: |
+          container="ts-minimax-native-fp4-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          if docker container inspect "$container" >/dev/null 2>&1; then
+            docker rm -f "$container"
+          fi

@@ -5243,3 +5243,13 @@ The caller initializes FP32 score storage to -inf before each step. Runtime
 sequence lengths determine work inside a fixed partition grid; the kernel
 allocates no cache or workspace and retains no device tensors. Page, request,
 and score offsets use 64-bit arithmetic before multiplication.
+
+### Experimental native MiniMax index scoring
+
+`msa/mxfp4.py` evaluates native scaled MFMA using per-32 E8M0-scaled
+MXFP4 index keys and dynamically quantized FP4 or FP8 queries. Keys pack
+once when written; query quantization is included in every scorer launch
+and reused across the key blocks assigned to a program. FP32 scores retain
+per-query causality and forced-block semantics. This experimental provider
+is not registered in serving. Synthetic top-16 agreement is a diagnostic,
+not a model-accuracy result or an end-to-end performance claim.
