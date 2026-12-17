@@ -129,7 +129,7 @@ def main() -> None:
             raise RuntimeError(
                 "Host GPU admission did not become idle before the deadline"
             )
-        time.sleep(min(120, remaining))
+        time.sleep(min(10, remaining))
 
 
 if __name__ == "__main__":

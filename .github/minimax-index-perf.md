@@ -29,3 +29,10 @@ variance or uplift needs resolution. Do not extend every point indiscriminately.
 
 Use the upstream greedy synthetic verifier in all arms. The experimental Triton
 sampled-draft verifier is outside the prepared PR stack and is not used here.
+
+Each comparison now has its own Actions step and uploads its measurements
+before the next server starts. The `Gluon and main repeat` phase resumes a
+comparison whose main/cache results have already completed; keep both run links
+and check the image, source and checkpoint fingerprints before combining them.
+GPU admission polls every 10 seconds during cleanup, with the same 120-second
+limit and ownership/memory checks.

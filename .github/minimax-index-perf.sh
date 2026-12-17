@@ -22,6 +22,11 @@
 
 set -Eeuo pipefail
 [[ "$RUNNER_NAME" == tokenspeed-mi355x-01 ]]
+phase=$1
+case "$phase" in
+    main|cache|scorer|main-repeat) ;;
+    *) printf 'Unknown comparison phase: %s\n' "$phase" >&2; exit 2 ;;
+esac
 result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID"
 mkdir -p "$result_dir/arms" "$RUNNER_WORKSPACE/.minimax-index-perf/triton-cache"
 git rev-parse HEAD > "$result_dir/harness-sha.txt"
@@ -41,20 +46,18 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 exec {minimax_gpu_lock}>/tmp/tokenspeed-minimax-gpu.lock
 flock -n "$minimax_gpu_lock"
-for phase in main cache scorer main-repeat; do
-    arm="${phase%-repeat}"
-    mkdir -p "$result_dir/$phase"
-    python3 .github/minimax-host-admission.py --output "$result_dir/$phase/admission.json" --wait-seconds 120
-    docker run --rm --name "$container" \
-        --device /dev/kfd --device /dev/dri --shm-size 32g \
-        --mount 'type=bind,src=/share_nfs/models,dst=/models,readonly' \
-        --mount "type=bind,src=$result_dir,dst=/results" \
-        --mount "type=bind,src=$RUNNER_WORKSPACE/.minimax-index-perf/triton-cache,dst=/jit" \
-        --mount "type=bind,src=$result_dir/arms,dst=/arms,readonly" \
-        --mount "type=bind,src=$GITHUB_WORKSPACE/.github/minimax-index-perf.py,dst=/benchmark.py,readonly" \
-        -e PYTHONUNBUFFERED=1 -e ROCR_VISIBLE_DEVICES=0,1,2,3 \
-        -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 -e TRITON_CACHE_DIR=/jit \
-        --entrypoint timeout "$image" --signal=TERM --kill-after=30 2100 \
-        python3 /benchmark.py --arm "$arm" --output "/results/$phase" \
-        2>&1 | tee "$result_dir/$phase/client.log"
-done
+arm="${phase%-repeat}"
+mkdir -p "$result_dir/$phase"
+python3 .github/minimax-host-admission.py --output "$result_dir/$phase/admission.json" --wait-seconds 120
+docker run --rm --name "$container" \
+    --device /dev/kfd --device /dev/dri --shm-size 32g \
+    --mount 'type=bind,src=/share_nfs/models,dst=/models,readonly' \
+    --mount "type=bind,src=$result_dir,dst=/results" \
+    --mount "type=bind,src=$RUNNER_WORKSPACE/.minimax-index-perf/triton-cache,dst=/jit" \
+    --mount "type=bind,src=$result_dir/arms,dst=/arms,readonly" \
+    --mount "type=bind,src=$GITHUB_WORKSPACE/.github/minimax-index-perf.py,dst=/benchmark.py,readonly" \
+    -e PYTHONUNBUFFERED=1 -e ROCR_VISIBLE_DEVICES=0,1,2,3 \
+    -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 -e TRITON_CACHE_DIR=/jit \
+    --entrypoint timeout "$image" --signal=TERM --kill-after=30 2100 \
+    python3 /benchmark.py --arm "$arm" --output "/results/$phase" \
+    2>&1 | tee "$result_dir/$phase/client.log"

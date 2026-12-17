@@ -8,14 +8,14 @@ on:
         type: choice
         required: true
         default: fixed-length comparison
-        options: [preparation and kernel checks, fixed-length comparison]
+        options: [preparation and kernel checks, fixed-length comparison, Gluon and main repeat]
 permissions:
   contents: read
 concurrency:
   group: minimax-mi355x-bringup
   cancel-in-progress: false
 jobs:
-  prepare:
+  validate:
     if: github.repository == 'ajith-sirra-amd/tokenspeed'
     runs-on: [self-hosted, Linux, X64, mi355x]
     timeout-minutes: 85
@@ -29,10 +29,43 @@ jobs:
         if: inputs.phase == 'preparation and kernel checks'
         timeout-minutes: 30
         run: bash .github/minimax-index-validate.sh
-      - name: Compare main, packed cache and Gluon scorer
+      - name: Measure main
         if: inputs.phase == 'fixed-length comparison'
-        timeout-minutes: 78
-        run: timeout --signal=TERM --kill-after=30 4500 bash .github/minimax-index-perf.sh
+        timeout-minutes: 38
+        run: bash .github/minimax-index-perf.sh main
+      - name: Save main measurements
+        if: inputs.phase == 'fixed-length comparison'
+        uses: actions/upload-artifact@v4
+        with:
+          name: minimax-index-main-${{ github.run_id }}
+          path: ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}/main
+          if-no-files-found: error
+      - name: Measure packed cache
+        if: inputs.phase == 'fixed-length comparison'
+        timeout-minutes: 38
+        run: bash .github/minimax-index-perf.sh cache
+      - name: Save packed cache measurements
+        if: inputs.phase == 'fixed-length comparison'
+        uses: actions/upload-artifact@v4
+        with:
+          name: minimax-index-cache-${{ github.run_id }}
+          path: ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}/cache
+          if-no-files-found: error
+      - name: Measure Gluon scorer
+        if: inputs.phase != 'preparation and kernel checks'
+        timeout-minutes: 38
+        run: bash .github/minimax-index-perf.sh scorer
+      - name: Save Gluon measurements
+        if: inputs.phase != 'preparation and kernel checks'
+        uses: actions/upload-artifact@v4
+        with:
+          name: minimax-index-scorer-${{ github.run_id }}
+          path: ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}/scorer
+          if-no-files-found: error
+      - name: Repeat main to check drift
+        if: inputs.phase != 'preparation and kernel checks'
+        timeout-minutes: 38
+        run: bash .github/minimax-index-perf.sh main-repeat
       - name: Save validation evidence
         if: always()
         continue-on-error: true
