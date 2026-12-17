@@ -83,9 +83,7 @@ class GlmMoeDsaModelNextN(DeepseekModelNextN):
             # no previous token.
             fused = self.eh_proj_input(input_ids, positions, captured_hidden_states)
 
-        hidden_states, _ = self.eh_proj(fused)
-
-        residual = None
+        hidden_states, residual = self.project_input(fused)
         hidden_states, residual = self.decoder(
             positions,
             hidden_states,

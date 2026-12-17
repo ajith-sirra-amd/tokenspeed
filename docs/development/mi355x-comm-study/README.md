@@ -79,6 +79,31 @@ Numerics:
 - Change 3 is bitwise by construction against "combine, then `torch.add`" and
   is disabled where the CUDA deferred finalize (one rounding) would differ.
 
+### Review findings and fixes
+
+An independent review of changes 1 and 2 found, and this branch fixes:
+
+- `GemmaRMSNorm._weight_loader` rebound `gemma_weight` to new storage on every
+  load, so a captured graph (target fused path, and now the draft) kept
+  reading the old buffer after a live weight update. It now updates in place,
+  as `hyperconnection.py` already does.
+- GLM-5.3's NextN (`GlmMoeDsaModelNextN`) overrides `forward`, so change 2 did
+  not reach it. Both forwards now share `DeepseekModelNextN.project_input`.
+
+Open, not fixed here:
+
+- `gemma_weight` is `1 + weight` rounded to BF16. It differs from the FP32
+  `1 + weight` of the unfused Gemma kernel by up to half a BF16 ulp per channel,
+  a small systematic bias on the target's fused path today and on the draft
+  after change 1. An FP32 gain buffer would remove it; the Lamport epilogue
+  already widens the weight to FP32. Measure draft acceptance either way.
+- `RMSNorm.forward_with_allreduce_fusion` normalizes the unreduced input if no
+  fused kernel serves the call. Every caller relies on `should_fuse_input` /
+  `should_fuse` to rule that out (the target embedding fold does too); change
+  2 adds one more such caller. A hard failure there would be safer repo-wide.
+- `dflash2.py` prepares its fused state over the attention group without
+  checking it equals the dense group, unlike `dflash.py`.
+
 ## 4. Row-owned Lamport kernel geometry (studied, not changed)
 
 `LamportResidualRMSNorm` uses CHUNKS = 8 chunk workgroups of 16 waves plus one

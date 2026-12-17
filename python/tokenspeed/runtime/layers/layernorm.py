@@ -481,7 +481,9 @@ class GemmaRMSNorm(torch.nn.Module):
                 f"Shape mismatch: {param.size()} != {loaded_weight.size()}."
             )
         param.data.copy_(loaded_weight)
-        self.gemma_weight = param.data + 1.0
+        # In place: fused kernels captured in graphs read this buffer, so a
+        # weight update must not rebind it to new storage.
+        torch.add(param.data, 1.0, out=self.gemma_weight)
 
     def forward(
         self,
