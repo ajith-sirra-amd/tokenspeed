@@ -115,3 +115,25 @@ def test_summary_uses_wall_time_and_counts_cache_hits():
     assert result["prefix_cache_hit_percent"] == pytest.approx(69.9951171875)
     assert result["mean_ttft_ms"] == 100
     assert result["mean_tpot_ms"] == 10
+
+
+def test_checkpoint_verification_does_not_require_unrelated_draft_metadata(
+    tmp_path, monkeypatch
+):
+    model = tmp_path / "model"
+    draft = model / "dspark"
+    draft.mkdir(parents=True)
+    for directory in (model, draft):
+        (directory / "config.json").write_text(
+            json.dumps({"architectures": ["MiniMaxM3ForCausalLM"]})
+        )
+        (directory / "model.safetensors.index.json").write_text(
+            json.dumps({"weight_map": {"weight": "weights.safetensors"}})
+        )
+        (directory / "weights.safetensors").write_bytes(b"checkpoint-shard")
+    monkeypatch.setattr(perf, "MODEL", model)
+    perf.verify_model(tmp_path)
+    assert len(json.loads((tmp_path / "checkpoint.json").read_text())) == 2
+    (draft / "weights.safetensors").unlink()
+    with pytest.raises(ValueError, match="Incomplete checkpoint"):
+        perf.verify_model(tmp_path)

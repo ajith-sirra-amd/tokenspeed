@@ -114,7 +114,6 @@ def verify_model(output):
             }
         )
     save(output / "checkpoint.json", records)
-    return json.loads((MODEL / "dspark/config.json").read_text())["block_size"]
 
 
 def server_command(arm, steps):
@@ -171,8 +170,7 @@ def server_command(arm, steps):
         "--speculative-eagle-topk",
         "1",
         "--sampling-backend",
-        "triton",
-        "--enable-speculative-sampling",
+        "greedy",
         "--speculative-rejection-sample-method",
         "synthetic",
         "--synthetic-acceptance-length",
@@ -374,8 +372,9 @@ def main():
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     select_arm(args.arm, args.output, Path("/arms"))
-    steps = verify_model(args.output)
-    command = server_command(args.arm, steps)
+    verify_model(args.output)
+    # Pinned performance setting, already validated for this checkpoint.
+    command = server_command(args.arm, steps=7)
     save(args.output / "server-command.json", command)
     env = dict(os.environ, TOKENSPEED_KERNEL_VERBOSE="1")
     stop = threading.Event()

@@ -14,7 +14,7 @@ Record actual prefix reuse, input/output TPS, TTFT, TPOT, all response token
 counts, GPU samples and the selected kernel. Reuse the Triton cache to avoid
 recompiling unchanged kernels.
 
-DSpark uses the checkpoint block size and synthetic acceptance length 4.04
+DSpark uses the validated seven draft steps / eight draft tokens and synthetic acceptance length 4.04
 in every arm. These are performance measurements, never accuracy evidence.
 No agentic workload is run. TP4/TP8 serving correctness and full GSM8K are
 separate checks. A difference from the historical experimental checkpoint is
@@ -26,3 +26,6 @@ to this run's ts-minimax name. Overall measurement time is bounded at 75 minutes
 Five waves screen all workload/concurrency points within the GPU reservation.
 Use the main repeat to detect drift and add targeted repeats only if the observed
 variance or uplift needs resolution. Do not extend every point indiscriminately.
+
+Use the upstream greedy synthetic verifier in all arms. The experimental Triton
+sampled-draft verifier is outside the prepared PR stack and is not used here.
