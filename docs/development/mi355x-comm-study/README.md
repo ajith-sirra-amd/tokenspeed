@@ -171,6 +171,20 @@ repository, so the communication share of a GLM step is unknown; item 7 is
 the first thing to measure. Layer count (78) and vocabulary come from search
 excerpts and are unverified.
 
+GLM-5.3-Flash (hidden 4096, KDA + DSA hybrid, mHC, 288 experts) has its own
+MTP head (`glm53_flash_nextn.py`) with a replicated `eh_proj` (`nn.Linear`),
+so change 2 does not apply to it. Per draft step it runs a plain Iris
+all-reduce for the vocabulary-parallel embedding (`embed_tokens`), then two
+norm-fused all-reduces in the draft layer; at MTP-3 that is three unfused
+embedding all-reduces per step. The embedding all-reduce cannot simply be
+folded into the next norm like the target's, because `enorm` is applied to
+the full embedding before `eh_proj`. A fused "all-reduce + RMSNorm without
+residual" launch (the Lamport kernel with a zero residual, writing only
+`norm_out`) would remove the separate norm launch there; estimated 10-20 us
+per step. The target's 90 mHC post-reduces per step and their fusion with the
+mHC post (PR #4573 did this for DeepSeek-V4.1) were not measured for GLM and
+are the GLM-5.3-Flash item to profile first.
+
 ## 7. GPU validation plan
 
 1. Rebased MiniMax build: count `iris_pull_allgather_columns` per step at
