@@ -43,7 +43,7 @@ if [[ "$mode" == accuracy && "$arm" != main ]]; then
     printf '%s\n' 50034201297 > "$result_dir/baseline-run.txt"
     python3 .github/minimax-index-gsm8k-audit.py "$result_dir/main-accuracy/evalscope"
 fi
-for source in d96e6f140695e015225b51c2a1b814a5555ae000 7e08e3d5439c309950fff8d9b41b5409db9a9562 ea05c520f29d5fd534fc55307853db711f30e445 f3777579ff17c82d67ec557faa5901faa4e4e69c; do
+for source in d96e6f140695e015225b51c2a1b814a5555ae000 7e08e3d5439c309950fff8d9b41b5409db9a9562 ea05c520f29d5fd534fc55307853db711f30e445 2e69b00ed5ef66018f2c6ed06af282c05d6a88bb; do
     if ! git cat-file -e "$source^{commit}"; then
         git fetch --depth 1 origin "$source"
     fi
