@@ -38,6 +38,7 @@ from tokenspeed.runtime.distributed.process_group_manager import process_group_m
 from tokenspeed.runtime.execution.context import ForwardContext
 from tokenspeed.runtime.layers.attention.dcp.placement import resolve_cache_slots
 from tokenspeed.runtime.layers.dense.fp8_weight_only import quantize_fp8_weight_rows
+from tokenspeed.runtime.layers.layernorm import GemmaRMSNorm
 from tokenspeed.runtime.layers.linear import ReplicatedLinear
 from tokenspeed.runtime.layers.logits_processor import (
     should_apply_lm_head_quant_method,
@@ -304,13 +305,22 @@ def _reduce_norm(
     if tp.tp_size <= 1:
         return norm(hidden_states, residual)
     rows = hidden_states.shape[0]
-    if fused is not None and 0 < rows <= fused.max_rows and norm.weight_offset == 0:
+    if (
+        fused is not None
+        and 0 < rows <= fused.max_rows
+        and (norm.weight_offset == 0 or isinstance(norm, GemmaRMSNorm))
+    ):
         from tokenspeed_kernel.ops.communication.iris import (
             iris_lamport_residual_rmsnorm,
         )
 
+        # The kernel scales by its weight argument; a Gemma norm (MiniMax's
+        # draft) passes its prepared ``1 + weight``, the gamma its
+        # ``forward_with_allreduce_fusion`` already gives the fused kernel,
+        # instead of falling back to an RCCL all-reduce and a separate norm.
+        gamma = norm.weight if norm.weight_offset == 0 else norm.gemma_weight
         return iris_lamport_residual_rmsnorm(
-            fused, hidden_states, residual, norm.weight, norm.variance_epsilon
+            fused, hidden_states, residual, gamma, norm.variance_epsilon
         )
     return norm(all_reduce(hidden_states, tp.tp_group), residual)
 
