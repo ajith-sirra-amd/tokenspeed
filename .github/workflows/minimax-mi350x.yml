@@ -1,0 +1,39 @@
+name: MiniMax index validation
+run-name: "MI350X MiniMax | NVFP4 index correctness"
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: minimax-mi350x-02-bringup
+  cancel-in-progress: false
+jobs:
+  validate:
+    if: github.repository == 'ajith-sirra-amd/tokenspeed'
+    runs-on: [self-hosted, Linux, X64, mi350x-02]
+    timeout-minutes: 90
+    steps:
+      - name: Verify runner
+        run: test "$RUNNER_NAME" = tokenspeed-mi350x-02
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build current ROCm stack and check index kernels
+        timeout-minutes: 82
+        run: bash .github/minimax-index-validate.sh
+      - name: Save validation evidence
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: minimax-index-checks-${{ github.run_id }}
+          path: ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}
+          if-no-files-found: error
+      - name: Clean this run's container
+        if: always()
+        run: |
+          test "$RUNNER_NAME" = tokenspeed-mi350x-02
+          container="ts-minimax-index-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          if docker container inspect "$container" >/dev/null 2>&1; then
+            docker rm -f "$container"
+          fi

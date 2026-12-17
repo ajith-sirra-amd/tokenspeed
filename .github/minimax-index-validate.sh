@@ -1,0 +1,45 @@
+#!/bin/bash
+# Copyright (c) 2026 LightSeek Foundation
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+
+set -euo pipefail
+[[ "$RUNNER_NAME" == tokenspeed-mi350x-02 ]]
+result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID"
+mkdir -p "$result_dir"
+git rev-parse HEAD > "$result_dir/harness-sha.txt"
+git rev-parse HEAD^ > "$result_dir/source-sha.txt"
+model_root=/data/hf_cache/hub/models--MiniMaxAI--MiniMax-M3.1-Flash
+[[ -d "$model_root" ]]
+find "$model_root/snapshots" -maxdepth 2 -name config.json > "$result_dir/model-config-paths.txt"
+test -s "$result_dir/model-config-paths.txt"
+docker ps --format '{{.Names}} {{.Status}}' > "$result_dir/containers-before.txt"
+image="ts-minimax-index:${GITHUB_SHA}"
+container="ts-minimax-index-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+# Build the reviewed installation, including the published ROCm allocator.
+timeout --signal=TERM --kill-after=30 3300 docker build --network host --progress plain     -f docker/Dockerfile.amd -t "$image" . 2>&1 | tee "$result_dir/build.log"
+docker image inspect "$image" --format '{{.Id}}' > "$result_dir/image.txt"
+exec {minimax_gpu_lock}>/tmp/tokenspeed-minimax-gpu.lock
+flock -n "$minimax_gpu_lock"
+python3 .github/minimax-host-admission.py --output "$result_dir/admission.json" --wait-seconds 120
+timeout --signal=TERM --kill-after=30 1500 docker run --rm --name "$container"     --device /dev/kfd --device /dev/dri --shm-size 16g     --mount "type=bind,src=$result_dir,dst=/results"     -e PYTHONUNBUFFERED=1 -e ROCR_VISIBLE_DEVICES=0     --entrypoint bash "$image" .github/minimax-index-tests.sh 2>&1 | tee "$result_dir/checks.log"
