@@ -24,8 +24,8 @@ set -Eeuo pipefail
 [[ "$RUNNER_NAME" == tokenspeed-mi355x-01 ]]
 source_sha=2e69b00ed5ef66018f2c6ed06af282c05d6a88bb
 result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID"
-source_dir="$result_dir/source"
-mkdir -p "$source_dir"
+source_dir="$RUNNER_WORKSPACE/.minimax-index-perf/runtime-source-$GITHUB_RUN_ID"
+mkdir -p "$source_dir" "$result_dir"
 printf '%s\n' "$source_sha" > "$result_dir/source-sha.txt"
 if ! git cat-file -e "$source_sha^{commit}"; then
     git fetch --depth 1 origin "$source_sha"
@@ -51,6 +51,7 @@ docker run --rm --name "$container" \
     -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 -e TRITON_CACHE_DIR=/jit \
     --entrypoint timeout "$image" --signal=TERM --kill-after=20 600 \
     bash -c 'set -euo pipefail
+      python3 -m pip install pytest-timeout==2.4.0 pytest-asyncio==1.3.0
       python3 /checks/minimax-index-install.py
       cd /candidate
       python3 -m pytest -q --timeout=180 \
