@@ -1,50 +1,38 @@
-name: MiniMax index validation
-run-name: "MI350X MiniMax | ${{ inputs.phase }} | NVFP4 index"
+name: MiniMax index performance validation
+run-name: "MI355X MiniMax | PR preparation and kernel checks"
 on:
   workflow_dispatch:
-    inputs:
-      phase:
-        description: Correctness checks only
-        type: choice
-        required: true
-        default: serving TP4 TP8
-        options: [index kernels, serving TP4 TP8]
 permissions:
   contents: read
 concurrency:
-  group: minimax-mi350x-02-bringup
+  group: minimax-mi355x-bringup
   cancel-in-progress: false
 jobs:
-  validate:
+  prepare:
     if: github.repository == 'ajith-sirra-amd/tokenspeed'
-    runs-on: [self-hosted, Linux, X64, mi350x-02]
-    timeout-minutes: 90
+    runs-on: [self-hosted, Linux, X64, mi355x]
+    timeout-minutes: 35
     steps:
       - name: Verify runner
-        run: test "$RUNNER_NAME" = tokenspeed-mi350x-02
+        run: test "$RUNNER_NAME" = tokenspeed-mi355x-01
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Build current ROCm stack and check index kernels
-        if: inputs.phase == 'index kernels'
-        timeout-minutes: 82
+      - name: Prepare reviewed stack and validate index kernels
+        timeout-minutes: 30
         run: bash .github/minimax-index-validate.sh
-      - name: Verify checkpoint and fresh TP4 TP8 serving
-        if: inputs.phase == 'serving TP4 TP8'
-        timeout-minutes: 50
-        run: bash .github/minimax-index-serving.sh
       - name: Save validation evidence
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: minimax-index-checks-${{ github.run_id }}
+          name: minimax-index-preparation-${{ github.run_id }}
           path: ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}
           if-no-files-found: error
       - name: Clean this run's container
         if: always()
         run: |
-          test "$RUNNER_NAME" = tokenspeed-mi350x-02
+          test "$RUNNER_NAME" = tokenspeed-mi355x-01
           container="ts-minimax-index-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           if docker container inspect "$container" >/dev/null 2>&1; then
             docker rm -f "$container"

@@ -22,27 +22,30 @@
 
 set -Eeuo pipefail
 trap 'printf "Validation failed at line %s\n" "$LINENO" >&2' ERR
-[[ "$RUNNER_NAME" == tokenspeed-mi350x-02 ]]
+[[ "$RUNNER_NAME" == tokenspeed-mi355x-01 ]]
 result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID"
 mkdir -p "$result_dir"
 git rev-parse HEAD > "$result_dir/harness-sha.txt"
 printf '%s\n' ea05c520f29d5fd534fc55307853db711f30e445 > "$result_dir/source-sha.txt"
-model_root=/home/asirra/TS_Runner/_work/.minimax-model-cache/models--MiniMaxAI--MiniMax-M3.1-Flash
+model_root=/share_nfs/models/MiniMaxAI
 # Kernel and allocator tests construct their own data and need no checkpoint.
 if [[ -d "$model_root" ]]; then
-    find "$model_root" -maxdepth 3 -name config.json > "$result_dir/model-config-paths.txt"
+    find -L "$model_root" -maxdepth 5 -name config.json > "$result_dir/model-config-paths.txt"
 else
     printf 'Checkpoint directory unavailable: %s\n' "$model_root" | tee "$result_dir/model-location.txt"
 fi
 docker ps --format '{{.Names}} {{.Status}}' > "$result_dir/containers-before.txt"
-image="ts-minimax-index:${GITHUB_SHA}"
+image="ts-minimax-index:ea05c520f29d5fd534fc55307853db711f30e445"
 container="ts-minimax-index-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 # Build the reviewed installation, including the published ROCm allocator.
+python3 .github/minimax-host-admission.py --output "$result_dir/admission-before-build.json" --wait-seconds 120
 timeout --signal=TERM --kill-after=30 3300 docker build --network host --progress plain     -f docker/Dockerfile.amd -t "$image" . 2>&1 | tee "$result_dir/build.log"
 docker image inspect "$image" --format '{{.Id}}' > "$result_dir/image.txt"
+mkdir -p "$RUNNER_WORKSPACE/.minimax-index-perf"
+cp "$result_dir/image.txt" "$RUNNER_WORKSPACE/.minimax-index-perf/image.txt"
 exec {minimax_gpu_lock}>/tmp/tokenspeed-minimax-gpu.lock
 flock -n "$minimax_gpu_lock"
 python3 .github/minimax-host-admission.py --output "$result_dir/admission.json" --wait-seconds 120
