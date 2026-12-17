@@ -45,6 +45,7 @@ from tokenspeed.runtime.execution.context import ForwardContext
 from tokenspeed.runtime.layers.activation import SwigluOAI
 from tokenspeed.runtime.layers.attention.mm_encoder_attention import VisionAttention
 from tokenspeed.runtime.layers.conv import Conv3dLayer
+from tokenspeed.runtime.layers.deferred_moe_combine import DeferredMoECombine
 from tokenspeed.runtime.layers.dense.fp8 import prepare_fp8_linear_weight_scales
 from tokenspeed.runtime.layers.layernorm import GemmaRMSNorm
 from tokenspeed.runtime.layers.linear import (
@@ -181,7 +182,14 @@ class MiniMaxM3SparseMoeBlock(MoEBlock):
             experts,
             shared_experts,
             alt_stream,
-            fusions=(MoEBlockFusion.FINALIZE_ADD_SHARED,),
+            fusions=(
+                MoEBlockFusion.FINALIZE_ADD_SHARED,
+                # The next norm's fused all-reduce finalizes the routes and
+                # adds the shared expert's rows, saving the combine and add
+                # launches of every MoE layer (see ``defers_moe_combine``).
+                MoEBlockFusion.COMBINE_IN_ALLREDUCE,
+                MoEBlockFusion.SHARED_ADD_IN_ALLREDUCE,
+            ),
         )
         self.routing_bias = routing_bias
         self.use_dsv3_router_gemm = (
@@ -606,6 +614,37 @@ class MiniMaxM3DecoderLayer(BaseDecoderLayer[MiniMaxM3VLTextConfig]):
 
     def resolve_norm(self) -> nn.Module:
         return GemmaRMSNorm(self.config.hidden_size, eps=self.config.rms_norm_eps)
+
+    def forward_mlp(
+        self,
+        hidden_states: torch.Tensor,
+        residual: torch.Tensor,
+        ctx: ForwardContext,
+        num_global_tokens: int,
+        max_num_tokens_per_gpu: int,
+    ) -> torch.Tensor | DeferredMoECombine:
+        if self.defers_moe_combine(hidden_states.shape[0]):
+            hidden_states = self.comm_manager.pre_mlp_comm(hidden_states, ctx)
+            return self.mlp.forward_deferred_combine(
+                hidden_states, num_global_tokens, max_num_tokens_per_gpu
+            )
+        return super().forward_mlp(
+            hidden_states, residual, ctx, num_global_tokens, max_num_tokens_per_gpu
+        )
+
+    def defers_moe_combine(self, num_tokens: int) -> bool:
+        """Whether this layer returns its MoE output uncombined.
+
+        Where the output's all-reduce is fused into the next layer's input
+        norm (or the final norm), that kernel finalizes the routes and adds
+        the shared expert as it reads them (``CommManager.input_reduce_norm`` /
+        ``final_norm``), which saves the combine and the shared add.
+        """
+        return (
+            self.is_moe_layer
+            and self.mlp.defers_combine(num_tokens)
+            and self.comm_manager.should_fuse(num_tokens)
+        )
 
     def resolve_attn(self, prefix: str) -> nn.Module:
         return MiniMaxM3Attention(
