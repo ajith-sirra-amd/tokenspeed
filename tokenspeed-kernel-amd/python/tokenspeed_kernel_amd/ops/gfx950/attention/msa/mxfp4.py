@@ -173,8 +173,10 @@ def gluon_msa_mxfp4_decode_scores_gfx950(
     row_blocks = gl.cdiv(visible, 128)
     key_rows = gl.arange(0, 128, layout=gl.SliceLayout(1, mma))
     table = block_table + request * stride_bt_b
+    # Load the next block's page one iteration ahead (see the NVFP4 scorer).
+    page = gl.load(table + first).to(gl.int64)
     for block in range(first, last):
-        page = gl.load(table + block).to(gl.int64)
+        next_page = gl.load(table + gl.minimum(block + 1, last - 1)).to(gl.int64)
         base = index_k_cache + page * stride_k_page
         key = gl.load(base + kr[:, None] * stride_k_pos + kp[None, :])
         key_scale = gl.load(base + sr[:, None] * stride_k_pos + DIM // 2 + sc[None, :])
@@ -209,6 +211,7 @@ def gluon_msa_mxfp4_decode_scores_gfx950(
             block_scores,
             mask=live,
         )
+        page = next_page
 
 
 def launch_gluon_msa_mxfp4_store_gfx950(source, cache, slots):

@@ -137,8 +137,13 @@ def gluon_msa_nvfp4_decode_scores_gfx950(
     row_blocks = gl.cdiv(visible, 128)
     key_rows = gl.arange(0, 128, layout=gl.SliceLayout(1, mma))
     table = block_table + request * stride_bt_b
+    # A program walks only a few blocks, so a page-table load inside the loop
+    # would sit on every block's critical path. Load the next block's page one
+    # iteration ahead: it is issued with this block's key rows and returns in
+    # the same wait. The last block reloads its own entry (always in range).
+    page = gl.load(table + first).to(gl.int64)
     for block in range(first, last):
-        page = gl.load(table + block).to(gl.int64)
+        next_page = gl.load(table + gl.minimum(block + 1, last - 1)).to(gl.int64)
         key = _load_nvfp4_rows(index_k_cache + page * stride_k_page, stride_k_pos, DIM)
         key = gl.convert_layout(key, operand_a)
         dots = (
@@ -164,6 +169,7 @@ def gluon_msa_nvfp4_decode_scores_gfx950(
             block_scores,
             mask=live,
         )
+        page = next_page
 
 
 def launch_gluon_msa_nvfp4_decode_scores_gfx950(
