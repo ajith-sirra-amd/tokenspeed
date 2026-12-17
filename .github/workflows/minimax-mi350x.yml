@@ -1,5 +1,5 @@
 name: MiniMax native FP4 experiment
-run-name: "MI355X MiniMax | native FP4 scorer trial"
+run-name: "MI355X MiniMax | native FP4 repeat | shared prefix"
 on:
   workflow_dispatch:
 permissions:
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Test and measure native FP4 scoring
+      - name: Repeat native FP4 scoring with shared prefixes
         timeout-minutes: 20
         run: bash .github/minimax-native-fp4.sh
       - name: Save results

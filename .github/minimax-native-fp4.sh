@@ -25,6 +25,5 @@ docker run --rm --name "$container" \
     bash -c 'set -euo pipefail
       python3 /candidate/.github/minimax-native-fp4-install.py
       cd /candidate
-      python3 -m pytest -q tokenspeed-kernel/test/ops/test_msa_nvfp4_index.py tokenspeed-kernel/test/amd/gfx950/ops/attention/test_gluon_msa_nvfp4_indexer.py 2>&1 | tee /results/kernel-tests.log
-      python3 .github/minimax-native-fp4-bench.py
+      python3 .github/minimax-native-fp4-repeat.py
     ' 2>&1 | tee "$result_dir/experiment.log"
