@@ -8,7 +8,7 @@ on:
         type: choice
         required: true
         default: serving TP4 TP8
-        options: [index kernels, serving TP4 TP8, GPU ownership]
+        options: [index kernels, serving TP4 TP8, full GSM8K, GPU ownership]
 permissions:
   contents: read
 concurrency:
@@ -37,6 +37,10 @@ jobs:
         if: inputs.phase == 'GPU ownership'
         timeout-minutes: 3
         run: python3 .github/minimax-host-inventory.py
+      - name: Compare main and packed index accuracy on full GSM8K
+        if: inputs.phase == 'full GSM8K'
+        timeout-minutes: 82
+        run: bash .github/minimax-index-gsm8k.sh
       - name: Save validation evidence
         if: always()
         continue-on-error: true
