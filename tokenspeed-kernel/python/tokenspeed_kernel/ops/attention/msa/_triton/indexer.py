@@ -16,6 +16,10 @@ from collections.abc import Sequence
 import torch
 from tokenspeed_kernel._triton import tl, triton
 from tokenspeed_kernel.ops.attention.dsa.triton import _topk_with_padding
+from tokenspeed_kernel.ops.attention.msa._triton.topk import (
+    msa_block_topk,
+    msa_block_topk_supported,
+)
 from tokenspeed_kernel.ops.kvcache.triton import _quantize_fp4_kv_rows
 from tokenspeed_kernel.ops.quantization._triton_mxfp4 import _e2m1_decode
 from tokenspeed_kernel.platform import current_platform
@@ -656,12 +660,25 @@ def minimax_indexer(
             num_stages=2,
         )
 
-    selected = _topk_with_padding(
-        scores.view(tokens * num_heads, max_blocks),
-        topk,
-        seq_lens=None,
-        enable_pdl=enable_pdl,
-    )
+    if decode_query_len and msa_block_topk_supported(int(topk)):
+        # The decode score buffer is as wide as the page table, so a long
+        # --max-model-len makes it far wider than the live context. Select
+        # over each request's visible blocks only; the result equals the
+        # full-width row Top-K below.
+        selected = msa_block_topk(
+            scores.view(tokens * num_heads, max_blocks),
+            seq_lens,
+            topk=int(topk),
+            rows_per_request=decode_query_len * num_heads,
+            block_size=SPARSE_BLOCK_SIZE,
+        )
+    else:
+        selected = _topk_with_padding(
+            scores.view(tokens * num_heads, max_blocks),
+            topk,
+            seq_lens=None,
+            enable_pdl=enable_pdl,
+        )
     return selected.view(tokens, num_heads, int(topk))
 
 
