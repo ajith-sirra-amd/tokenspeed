@@ -68,12 +68,19 @@ block, and the scorer is limited mainly by bytes. I would not expect more
 than a few percent of the scorer's 1.5-3.8 ms per step. Treat it as a free
 cleanup to keep or drop on measurement.
 
-**What I tried and dropped.** Telling the compiler the row stride is a
-multiple of 8 so the four packed bytes per lane become one dword: the ISA did
-not change (32 two-byte loads remain), so the change was reverted. The
-2-byte loads are a layout property (`BlockedLayout([1, 4], [4, 16], ...)`
-gives each lane 4 expanded channels = 2 packed bytes), not an alignment
-property. Wider loads need a different layout, which is candidate F below.
+**What I tried and dropped.** Two attempts to widen the NVFP4 scorer's packed
+key loads, both checked in the gfx950 ISA and both reverted because the
+instruction mix did not change (32 two-byte `global_load_ushort` per block
+remain):
+
+- `gl.multiple_of(stride_row, 8)` on the runtime row stride.
+- Making the 72-byte row stride a compile-time constant.
+
+Neither moved the load width, so alignment is not what limits it; the
+`BlockedLayout([1, 4], [4, 16], ...)` used for the key tile is. Wider loads
+need a different tile layout (candidate F below). Prior Gluon layout, packing
+and prefetch experiments in the ledger were net negative, so this is not a
+quick edit.
 
 ### C. MoE combine and shared-expert add folded into the next all-reduce norm
 
@@ -106,9 +113,11 @@ C4, 1.3-1.6% at C16.
 - Applies only where `should_fuse` is true (decode rows within
   `--comm-fusion-max-num-tokens`, all-reduce fusion enabled, TP4/TP8 on
   gfx950). Prefill keeps the old path.
-- The Lamport kernel supports at most 128 rows per launch, which is exactly
-  C16 x 8 query rows. C32 (256 rows) already falls outside the fused path
-  today and is unchanged.
+- The Lamport kernel takes at most 128 rows per launch, and
+  `fused_moe_combine` loops over 128-row windows up to
+  `--comm-fusion-max-num-tokens` (default 2048). C16 x 8 query rows is one
+  launch; C32 (256 rows) is two. Larger batches fall back to the unfused
+  path exactly as before.
 - The unit test checks the gating only. The fused kernel's equality with the
   separate kernels is covered by DeepSeek's existing deferred-combine tests;
   MiniMax's own bitwise check is the first item in the GPU plan.
