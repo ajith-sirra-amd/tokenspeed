@@ -101,8 +101,9 @@ Open, not fixed here:
   fused kernel serves the call. Every caller relies on `should_fuse_input` /
   `should_fuse` to rule that out (the target embedding fold does too); change
   2 adds one more such caller. A hard failure there would be safer repo-wide.
-- `dflash2.py` prepares its fused state over the attention group without
-  checking it equals the dense group, unlike `dflash.py`.
+- (Checked, not an issue.) The review flagged that `dflash2.py` might prepare
+  its fused state without the attention/dense group check; it inherits
+  `_prepare_fused_reduce_norm` from `dflash.py`, which has that check.
 
 ## 4. Row-owned Lamport kernel geometry (studied, not changed)
 
