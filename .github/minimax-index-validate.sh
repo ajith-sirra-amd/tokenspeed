@@ -25,7 +25,7 @@ set -euo pipefail
 result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID"
 mkdir -p "$result_dir"
 git rev-parse HEAD > "$result_dir/harness-sha.txt"
-git rev-parse HEAD^ > "$result_dir/source-sha.txt"
+printf '%s\n' ea05c520f29d5fd534fc55307853db711f30e445 > "$result_dir/source-sha.txt"
 model_root=/data/hf_cache/hub/models--MiniMaxAI--MiniMax-M3.1-Flash
 [[ -d "$model_root" ]]
 find "$model_root/snapshots" -maxdepth 2 -name config.json > "$result_dir/model-config-paths.txt"
