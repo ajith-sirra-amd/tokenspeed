@@ -615,7 +615,9 @@ def _block_fusions(*names: MoEBlockFusion) -> MoEBlock:
 
 
 @torch.no_grad()
-def test_defers_combine_takes_a_separate_shared_expert_only_when_asked() -> None:
+def test_defers_combine_takes_a_separate_shared_expert_only_when_asked(
+    monkeypatch,
+) -> None:
     """The fused all-reduce adds a separate shared expert's rows itself when
     the block opts into ``SHARED_ADD_IN_ALLREDUCE``; otherwise a block with
     a separate shared expert keeps its combine. The BF16 reference kernel
@@ -631,6 +633,13 @@ def test_defers_combine_takes_a_separate_shared_expert_only_when_asked() -> None
     assert not plain.defers_combine(4)
     assert shared_add.defers_combine(4)
     assert not shared_add.defers_combine(0)
+    # Where the experts defer to the CUDA finalize, forward adds the shared row
+    # in FP32 with one rounding, so the fused all-reduce must not replace it.
+    shared_add.finalize_add_shared = True
+    monkeypatch.setattr(
+        type(shared_add.experts), "supports_deferred_cuda_finalize", True
+    )
+    assert not shared_add.defers_combine(4)
     # The shared add needs the combine fusion it rides on.
     orphan = _block_fusions(MoEBlockFusion.SHARED_ADD_IN_ALLREDUCE)
     assert not orphan.shared_add_in_allreduce
