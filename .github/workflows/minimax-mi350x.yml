@@ -8,7 +8,7 @@ on:
         type: choice
         required: true
         default: serving TP4 TP8
-        options: [index kernels, serving TP4 TP8]
+        options: [index kernels, serving TP4 TP8, GPU ownership]
 permissions:
   contents: read
 concurrency:
@@ -33,6 +33,10 @@ jobs:
         if: inputs.phase == 'serving TP4 TP8'
         timeout-minutes: 50
         run: bash .github/minimax-index-serving.sh
+      - name: Inspect GPU process ownership without allocating GPUs
+        if: inputs.phase == 'GPU ownership'
+        timeout-minutes: 3
+        run: python3 .github/minimax-host-inventory.py
       - name: Save validation evidence
         if: always()
         continue-on-error: true
