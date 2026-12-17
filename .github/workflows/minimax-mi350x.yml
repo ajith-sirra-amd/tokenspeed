@@ -1,7 +1,14 @@
 name: MiniMax index validation
-run-name: "MI350X MiniMax | NVFP4 index correctness"
+run-name: "MI350X MiniMax | ${{ inputs.phase }} | NVFP4 index"
 on:
   workflow_dispatch:
+    inputs:
+      phase:
+        description: Correctness checks only
+        type: choice
+        required: true
+        default: serving TP4 TP8
+        options: [index kernels, serving TP4 TP8]
 permissions:
   contents: read
 concurrency:
@@ -19,8 +26,13 @@ jobs:
         with:
           persist-credentials: false
       - name: Build current ROCm stack and check index kernels
+        if: inputs.phase == 'index kernels'
         timeout-minutes: 82
         run: bash .github/minimax-index-validate.sh
+      - name: Verify checkpoint and fresh TP4 TP8 serving
+        if: inputs.phase == 'serving TP4 TP8'
+        timeout-minutes: 50
+        run: bash .github/minimax-index-serving.sh
       - name: Save validation evidence
         if: always()
         continue-on-error: true
