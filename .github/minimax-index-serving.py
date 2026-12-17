@@ -30,11 +30,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-MODEL = Path(
-    "/models/models--MiniMaxAI--MiniMax-M3.1-Flash/snapshots/"
-    "ce7f4df87d2e05262f5775f373dac4772f134041"
-)
-RESULTS = Path("/results")
+MODEL = Path(os.environ["MINIMAX_MODEL"])
+RESULTS = Path(os.environ["MINIMAX_OUTPUT"])
 BASE = "http://127.0.0.1:8080"
 
 

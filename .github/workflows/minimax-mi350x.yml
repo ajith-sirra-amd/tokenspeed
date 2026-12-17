@@ -1,5 +1,5 @@
 name: MiniMax index performance validation
-run-name: "MI355X MiniMax | ${{ inputs.phase }} | TP4 index PR"
+run-name: "MI355X MiniMax | ${{ inputs.phase }} | ${{ inputs.source_arm }}"
 on:
   workflow_dispatch:
     inputs:
@@ -8,7 +8,13 @@ on:
         type: choice
         required: true
         default: fixed-length comparison
-        options: [preparation and kernel checks, fixed-length comparison, Gluon and main repeat, prefill split validation]
+        options: [preparation and kernel checks, fixed-length comparison, Gluon and main repeat, prefill split validation, serving TP4 TP8, full GSM8K]
+      source_arm:
+        description: Source for serving and accuracy qualification
+        type: choice
+        required: true
+        default: scorer
+        options: [main, scorer, prefill]
 permissions:
   contents: read
 concurrency:
@@ -70,6 +76,18 @@ jobs:
         if: inputs.phase == 'prefill split validation'
         timeout-minutes: 38
         run: bash .github/minimax-index-perf.sh prefill
+      - name: Check fresh TP4 and TP8 serving
+        if: inputs.phase == 'serving TP4 TP8'
+        timeout-minutes: 38
+        env:
+          SOURCE_ARM: ${{ inputs.source_arm }}
+        run: bash .github/minimax-index-qualify.sh serving "$SOURCE_ARM"
+      - name: Evaluate all 1319 GSM8K questions
+        if: inputs.phase == 'full GSM8K'
+        timeout-minutes: 42
+        env:
+          SOURCE_ARM: ${{ inputs.source_arm }}
+        run: bash .github/minimax-index-qualify.sh accuracy "$SOURCE_ARM"
       - name: Save validation evidence
         if: always()
         continue-on-error: true

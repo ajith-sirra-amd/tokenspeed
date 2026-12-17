@@ -43,3 +43,10 @@ suite, including exact ragged-score and graph-replay checks, and starts a fresh
 server only if those pass. Workloads and server settings match the completed
 main/cache/Gluon comparison. Keep the experiment out of the public PR branches
 until GPU correctness, throughput and full-model accuracy have been reviewed.
+
+`serving TP4 TP8` qualifies fresh servers with real greedy answers and long-prefix
+reuse; `full GSM8K` uses the existing YAML/pipeline with all 1,319 questions and
+a 95% floor. Select the exact source arm explicitly. GSM8K uses real DSpark
+acceptance, never synthetic acceptance. Both modes reuse the measured image
+and verify the source overlay and checkpoint. Serving checks use eight GPUs;
+accuracy uses four. All cleanup is restricted to this run's ts-minimax container.
