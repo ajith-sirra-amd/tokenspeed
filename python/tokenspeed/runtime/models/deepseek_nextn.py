@@ -177,9 +177,19 @@ class DeepseekModelNextN(nn.Module):
                 raise ValueError("DeepSeek NextN requires captured_hidden_states.")
             fused = self.eh_proj_input(input_ids, None, captured_hidden_states)
 
-        hidden_states, _ = self.eh_proj(fused)
-
-        residual = None
+        # Like the target's embedding: where the decoder's input norm fuses
+        # its pending all-reduce, hand it the projection's partial and a zero
+        # residual, so eh_proj's separate all-reduce does not run.
+        if self.eh_proj.tp_size > 1 and self.decoder.comm_manager.should_fuse_input(
+            fused.shape[0]
+        ):
+            # The same unreduced GEMM ``eh_proj`` runs before its all-reduce
+            # (no bias, quant_config None, input already parallel).
+            hidden_states = self.eh_proj.quant_method.apply(self.eh_proj, fused)
+            residual = torch.zeros_like(hidden_states)
+        else:
+            hidden_states, _ = self.eh_proj(fused)
+            residual = None
         hidden_states, residual = self.decoder(
             positions,
             hidden_states,
