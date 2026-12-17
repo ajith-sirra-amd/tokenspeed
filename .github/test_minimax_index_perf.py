@@ -137,3 +137,35 @@ def test_checkpoint_verification_does_not_require_unrelated_draft_metadata(
     (draft / "weights.safetensors").unlink()
     with pytest.raises(ValueError, match="Incomplete checkpoint"):
         perf.verify_model(tmp_path)
+
+
+def test_installed_and_checkout_imports_execute_the_same_revision(tmp_path):
+    relative = "python/tokenspeed/kernel.py"
+    source = tmp_path / "sources"
+    arm_source = source / "candidate" / relative
+    arm_source.parent.mkdir(parents=True)
+    code = "def score(): return 'candidate'\n"
+    arm_source.write_text(code)
+    manifest = {
+        "files": [relative],
+        "arms": {
+            "candidate": {
+                "sha": "candidate-sha",
+                "hashes": {relative: hashlib.sha256(code.encode()).hexdigest()},
+            }
+        },
+    }
+    roots = {}
+    for name in ("packages", "checkout"):
+        package = tmp_path / name / "tokenspeed"
+        package.mkdir(parents=True)
+        (package / "kernel.py").write_text("def score(): return 'stale'\n")
+        roots[name] = {"python/tokenspeed/": package}
+    perf.install_arm_roots("candidate", tmp_path, source, roots, manifest)
+    for name, packages in roots.items():
+        spec = importlib.util.spec_from_file_location(
+            name, packages["python/tokenspeed/"] / "kernel.py"
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        assert module.score() == "candidate"

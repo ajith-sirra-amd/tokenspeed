@@ -61,7 +61,25 @@ def select_arm(arm, output, source_root):
         )
         for prefix, name in roots.items()
     }
-    install_arm_sources(arm, output, source_root, packages, manifest)
+    # Kernel-test conftest prepends the image checkout to sys.path. Patch both
+    # source roots so tests and the separately launched server execute one arm.
+    checkout_packages = {prefix: Path("/workspace") / prefix for prefix in roots}
+    source_roots = {"packages": packages}
+    if all(path.is_dir() for path in checkout_packages.values()):
+        source_roots["checkout"] = checkout_packages
+    install_arm_roots(arm, output, source_root, source_roots, manifest)
+
+
+def install_arm_roots(arm, output, source_root, source_roots, manifest):
+    for packages in source_roots.values():
+        install_arm_sources(arm, output, source_root, packages, manifest)
+    save(
+        output / "installed-roots.json",
+        {
+            name: {prefix: str(path) for prefix, path in packages.items()}
+            for name, packages in source_roots.items()
+        },
+    )
 
 
 def install_arm_sources(arm, output, source_root, packages, manifest):

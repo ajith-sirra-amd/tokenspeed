@@ -58,3 +58,5 @@ rejecting empty final answers. Candidate accuracy runs copy and recount the
 saved baseline evidence, preserving its run ID without repeating GPU inference.
 
 The `PR accuracy and throughput` phase validates scorer source `2e69b00ed5ef66018f2c6ed06af282c05d6a88bb`: full 1,319-question GSM8K with real speculative acceptance, then TP4 fixed-length throughput with synthetic acceptance length 4.04. Both steps run sequentially on the same MI355X runner. This is the NVFP4-storage/BF16-scoring baseline, not the native MXFP4 experiment.
+
+The arm installer updates both installed package files and the image checkout. Kernel-test conftest prepends that checkout to the Python import path; leaving it stale tests a different revision from the server. Each run records both source roots and SHA256 hashes.
