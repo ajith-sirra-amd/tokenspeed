@@ -138,6 +138,21 @@ residency mistake deadlocks rather than slows down.
 | 6 | Validate change 2 (MTP eh_proj fold) | GLM-5.3 | 30-60 us | collective count |
 | 7 | Measure GLM-5.3 TP4 vs TP8 per-collective latency before choosing a width | GLM-5.3 | decides layout | no GLM AMD profile exists |
 | 8 | FP8-payload one-shot for small rows behind `--allreduce-quantization` | both | up to 0.4-0.8 ms, not bitwise | appendix P4 |
+| 9 | DSpark draft logits: keep them vocab-sharded under speculative sampling | MiniMax | about 0.25 ms at C16 | measured, see below |
+
+The DSpark draft LM head gathers full-vocabulary logits with RCCL every step:
+a 141 us head GEMM is followed by a 217 us `ncclDevKernel` and a 23 us
+`torch.cat` (C16, about 49 MiB gathered). Under `--enable-speculative-sampling`
+the drafter calls `require_full_vocab_logits()`, and a full-vocabulary result
+never uses the Iris gather (`_gather_vocab_logits`, `words_per_logit = 0`).
+The repository already has the cure for this: `keep_draft_logits_vocab_sharded`
+samples each draft step on the rank's shard and records q per shard, but it
+only engages when the sampling backend `verifies_vocab_shard_draft_probs()`;
+the base and Triton backends return False (only Sonic implements it), and the
+profiled MiniMax server uses `--sampling-backend triton`. Either serve with a
+backend that verifies per-shard q, or add per-shard q verification to the
+Triton backend. Not implemented here: it changes the sampling contract and
+needs its own acceptance check.
 
 Not recommended now: changing remote-store cache bits (`.wt` lowering on
 gfx950 is unverified), XCD placement of collective workgroups (no data), and
