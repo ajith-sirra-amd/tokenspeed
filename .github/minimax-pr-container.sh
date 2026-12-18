@@ -1,0 +1,68 @@
+#!/bin/bash
+# Copyright (c) 2026 LightSeek Foundation
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+set -Eeuo pipefail
+python3 /checks/minimax-pr-install.py
+cd /workspace
+python3 -m pip freeze > /results/packages.txt
+case "$VALIDATION_PHASE" in
+kernels)
+    tests=(tokenspeed-kernel/test/ops/test_msa_nvfp4_index.py tokenspeed-kernel/test/amd/gfx950/ops/attention/test_gluon_msa_nvfp4_indexer.py)
+    if [[ "$INDEX_DTYPE" == mxfp4 ]]; then
+        tests+=(tokenspeed-kernel/test/amd/gfx950/ops/attention/test_gluon_msa_mxfp4_indexer.py)
+    fi
+    python3 -m pytest -v --timeout=180 "${tests[@]}" --junitxml=/results/kernels.xml
+    python3 -m pytest -q --timeout=180 test/runtime/models/test_minimax_m3.py -k index_cache --junitxml=/results/config.xml
+    python3 -m pytest -v --timeout=240 test/runtime/test_msa_index_cache_memory_saver.py --junitxml=/results/release-resume.xml
+    python3 - <<'VERIFY'
+from pathlib import Path
+import xml.etree.ElementTree as ET
+for name in ('kernels', 'config', 'release-resume'):
+    root = ET.parse(Path('/results') / f'{name}.xml')
+    assert root.findall('.//testcase') and not root.findall('.//failure') and not root.findall('.//error'), name
+    assert not root.findall('.//skipped'), name
+VERIFY
+    ;;
+serving)
+    python3 /checks/minimax-index-serving.py
+    ;;
+accuracy)
+    export MINIMAX_OUTPUT=/results
+    export MINIMAX_MODEL=/models/models--MiniMaxAI--MiniMax-M3.1-Flash/snapshots/ce7f4df87d2e05262f5775f373dac4772f134041
+    export MINIMAX_INDEX_OPTION="--msa-index-cache-dtype $INDEX_DTYPE"
+    python3 /checks/minimax-index-serving.py --verify-only
+    cp /checks/minimax-index-gsm8k.yaml /workspace/.github/minimax-index-gsm8k.yaml
+    set +e
+    python3 test/ci_system/pipeline.py execute --config .github/minimax-index-gsm8k.yaml --runner amd-mi35x-4gpu-test --result-json /results/pipeline.json
+    result=$?
+    set -e
+    if [[ -f .ci-artifacts/server.log ]]; then cp .ci-artifacts/server.log /results/server.log; fi
+    python3 /checks/minimax-index-gsm8k-audit.py /results/evalscope
+    python3 - <<'VERIFY'
+import os
+from pathlib import Path
+expected = f"gluon_msa_{os.environ['INDEX_DTYPE']}_decode_scores_gfx950"
+assert expected in Path('/results/server.log').read_text(), expected
+VERIFY
+    exit "$result"
+    ;;
+*) exit 2 ;;
+esac

@@ -25,6 +25,7 @@ import json
 import os
 import signal
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -95,7 +96,7 @@ def check_serving(tp, tokenizer):
         "--kv-cache-dtype",
         "bfloat16",
         "--msa-index-cache-dtype",
-        "nvfp4",
+        os.environ["INDEX_DTYPE"],
         "--attention-backend",
         "triton",
         "--moe-backend",
@@ -207,7 +208,7 @@ def check_serving(tp, tokenizer):
             if cached <= 0:
                 raise ValueError("Repeated prompt did not reuse cached prefix")
             log_text = (output / "server.log").read_text()
-            selected = "gluon_msa_nvfp4_decode_scores_gfx950"
+            selected = f"gluon_msa_{os.environ['INDEX_DTYPE']}_decode_scores_gfx950"
             if selected not in log_text:
                 raise ValueError("No evidence that the Gluon index scorer was selected")
             report = {
@@ -236,6 +237,8 @@ def main():
     from transformers import AutoTokenizer
 
     verify_checkpoint()
+    if sys.argv[1:] == ["--verify-only"]:
+        return
     tokenizer = AutoTokenizer.from_pretrained(MODEL, trust_remote_code=True)
     for tp in (4, 8):
         check_serving(tp, tokenizer)

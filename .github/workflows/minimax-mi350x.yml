@@ -1,14 +1,14 @@
-name: MiniMax index validation
-run-name: "MI350X MiniMax | ${{ inputs.phase }} | NVFP4 index"
+name: MiniMax PR correctness
+run-name: "MI350X MiniMax | PR4803 + PR4806 | ${{ inputs.phase }}"
 on:
   workflow_dispatch:
     inputs:
       phase:
-        description: Correctness checks only
+        description: Correctness validation only
         type: choice
         required: true
-        default: serving TP4 TP8
-        options: [index kernels, serving TP4 TP8, full GSM8K, GPU ownership]
+        default: kernels
+        options: [kernels, serving, accuracy]
 permissions:
   contents: read
 concurrency:
@@ -18,42 +18,43 @@ jobs:
   validate:
     if: github.repository == 'ajith-sirra-amd/tokenspeed'
     runs-on: [self-hosted, Linux, X64, mi350x-02]
-    timeout-minutes: 90
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - pr: '4803'
+            source: c291d4b7175734e0c1b9668bf20b8bd232e6f240
+            dtype: nvfp4
+          - pr: '4806'
+            source: 4540421a6d5834508c47672ab1ba74c4e3b45083
+            dtype: mxfp4
+    name: "PR${{ matrix.pr }} | ${{ inputs.phase }}"
+    env:
+      PR_SOURCE: ${{ matrix.source }}
+      INDEX_DTYPE: ${{ matrix.dtype }}
+      VALIDATION_PHASE: ${{ inputs.phase }}
     steps:
       - name: Verify runner
         run: test "$RUNNER_NAME" = tokenspeed-mi350x-02
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Build current ROCm stack and check index kernels
-        if: inputs.phase == 'index kernels'
-        timeout-minutes: 82
-        run: bash .github/minimax-index-validate.sh
-      - name: Verify checkpoint and fresh TP4 TP8 serving
-        if: inputs.phase == 'serving TP4 TP8'
-        timeout-minutes: 50
-        run: bash .github/minimax-index-serving.sh
-      - name: Inspect GPU process ownership without allocating GPUs
-        if: inputs.phase == 'GPU ownership'
-        timeout-minutes: 3
-        run: python3 .github/minimax-host-inventory.py
-      - name: Compare main and packed index accuracy on full GSM8K
-        if: inputs.phase == 'full GSM8K'
-        timeout-minutes: 82
-        run: bash .github/minimax-index-gsm8k.sh
+      - name: Validate reviewed PR revision
+        timeout-minutes: 55
+        run: bash .github/minimax-pr-validate.sh
       - name: Save validation evidence
         if: always()
-        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: minimax-index-checks-${{ github.run_id }}
-          path: ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}
+          name: minimax-pr${{ matrix.pr }}-${{ inputs.phase }}-${{ github.run_id }}
+          path: ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}/${{ matrix.dtype }}
           if-no-files-found: error
       - name: Clean this run's container
         if: always()
         run: |
-          test "$RUNNER_NAME" = tokenspeed-mi350x-02
-          container="ts-minimax-index-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          container="ts-minimax-pr-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${INDEX_DTYPE}"
           if docker container inspect "$container" >/dev/null 2>&1; then
             docker rm -f "$container"
           fi

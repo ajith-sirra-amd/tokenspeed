@@ -76,6 +76,30 @@ def test_recounts_full_set_and_does_not_round_up_to_threshold():
     assert not audit.audit(*dataset(1253))["passed"]
 
 
+def test_evalscope_reasoning_and_text_blocks_are_counted():
+    reviews, predictions, report = dataset(1278)
+    predictions[0]["model_output"]["choices"][0]["message"]["content"] = [
+        {"type": "reasoning", "reasoning": "Compute the answer."},
+        {"type": "text", "text": "Answer: 187"},
+    ]
+    assert audit.audit(reviews, predictions, report)["correct"] == 1278
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        [],
+        [{"type": "text", "text": " "}],
+        [{"type": "reasoning", "reasoning": "No answer"}],
+    ],
+)
+def test_missing_final_text_is_rejected(content):
+    reviews, predictions, report = dataset(1278)
+    predictions[0]["model_output"]["choices"][0]["message"]["content"] = content
+    with pytest.raises(ValueError, match="Empty model prediction"):
+        audit.audit(reviews, predictions, report)
+
+
 @pytest.mark.parametrize("corruption", ["missing", "duplicate", "error", "score"])
 def test_incomplete_or_inconsistent_evidence_is_rejected(corruption):
     reviews, predictions, report = dataset(1280)
