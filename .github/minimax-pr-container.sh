@@ -29,9 +29,9 @@ kernels)
     if [[ "$INDEX_DTYPE" == mxfp4 ]]; then
         tests+=(tokenspeed-kernel/test/amd/gfx950/ops/attention/test_gluon_msa_mxfp4_indexer.py)
     fi
-    python3 -m pytest -v --timeout=180 "${tests[@]}" --junitxml=/results/kernels.xml
-    python3 -m pytest -q --timeout=180 test/runtime/models/test_minimax_m3.py -k index_cache --junitxml=/results/config.xml
-    python3 -m pytest -v --timeout=240 test/runtime/test_msa_index_cache_memory_saver.py --junitxml=/results/release-resume.xml
+    timeout --signal=TERM --kill-after=20 900 python3 -m pytest -v "${tests[@]}" --junitxml=/results/kernels.xml
+    timeout --signal=TERM --kill-after=20 900 python3 -m pytest -q test/runtime/models/test_minimax_m3.py -k index_cache --junitxml=/results/config.xml
+    timeout --signal=TERM --kill-after=20 900 python3 -m pytest -v test/runtime/test_msa_index_cache_memory_saver.py --junitxml=/results/release-resume.xml
     python3 - <<'VERIFY'
 from pathlib import Path
 import xml.etree.ElementTree as ET

@@ -49,7 +49,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: minimax-pr${{ matrix.pr }}-${{ inputs.phase }}-${{ github.run_id }}
-          path: ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}/${{ matrix.dtype }}
+          path: |
+            ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}/${{ matrix.dtype }}
+            !${{ runner.workspace }}/.minimax-results/${{ github.run_id }}/${{ matrix.dtype }}/source/**
           if-no-files-found: error
       - name: Clean this run's container
         if: always()
