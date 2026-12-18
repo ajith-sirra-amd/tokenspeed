@@ -22,8 +22,10 @@
 set -Eeuo pipefail
 [[ "$RUNNER_NAME" == tokenspeed-mi350x-02 ]]
 [[ "$PR_SOURCE" =~ ^[0-9a-f]{40}$ ]]
-[[ "$INDEX_DTYPE" == nvfp4 || "$INDEX_DTYPE" == mxfp4 ]]
-result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID/$INDEX_DTYPE"
+[[ "$INDEX_DTYPE" == nvfp4 || "$INDEX_DTYPE" == mxfp4 || ( "$VALIDATION_PHASE" == ab && "$INDEX_DTYPE" == bfloat16 ) ]]
+validation_case=${VALIDATION_CASE:-$INDEX_DTYPE}
+[[ "$validation_case" =~ ^[a-z0-9-]+$ ]]
+result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID/$validation_case"
 cache_dir="$RUNNER_WORKSPACE/.minimax-index-validation"
 model_cache=/home/asirra/TS_Runner/_work/.minimax-model-cache
 mkdir -p "$result_dir/source" "$cache_dir/triton-cache" "$cache_dir/eval-client"
@@ -34,7 +36,7 @@ printf '%s\n' "$PR_SOURCE" > "$result_dir/source-sha.txt"
 image=$(cat "$RUNNER_WORKSPACE/.minimax-results/50006067721/image.txt")
 [[ "$image" == sha256:* ]]
 docker image inspect "$image" --format '{{.Id}}' > "$result_dir/image.txt"
-container="ts-minimax-pr-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${INDEX_DTYPE}"
+container="ts-minimax-pr-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${validation_case}"
 cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -71,7 +73,7 @@ flock -n "$minimax_gpu_lock"
 python3 .github/minimax-host-admission.py --output "$result_dir/admission.json" --wait-seconds 30
 visible=0
 if [[ "$VALIDATION_PHASE" == serving ]]; then visible=0,1,2,3,4,5,6,7; fi
-if [[ "$VALIDATION_PHASE" == accuracy ]]; then visible=0,1,2,3; fi
+if [[ "$VALIDATION_PHASE" == accuracy || "$VALIDATION_PHASE" == ab ]]; then visible=0,1,2,3; fi
 docker run --rm --name "$container" \
     --device /dev/kfd --device /dev/dri --shm-size 32g \
     --mount "type=bind,src=$result_dir/source,dst=/candidate,readonly" \

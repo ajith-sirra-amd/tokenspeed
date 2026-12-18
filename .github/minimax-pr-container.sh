@@ -44,6 +44,10 @@ VERIFY
 serving)
     python3 /checks/minimax-index-serving.py
     ;;
+ab)
+    python3 /checks/minimax-index-serving.py --verify-only
+    python3 /checks/minimax-index-ab.py --index-dtype "$INDEX_DTYPE" --output /results/ab
+    ;;
 accuracy)
     export MINIMAX_OUTPUT=/results
     export MINIMAX_MODEL=/models/models--MiniMaxAI--MiniMax-M3.1-Flash/snapshots/ce7f4df87d2e05262f5775f373dac4772f134041

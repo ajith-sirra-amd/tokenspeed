@@ -16,3 +16,19 @@ verify identical prompt tokenization, start fresh TP4 and TP8 servers, confirm t
 provider, and verify prefix reuse. Accuracy uses all 1,319 GSM8K questions,
 real DSpark acceptance, a 95% floor, and an independent recount of saved answers.
 MI355X is still required for the performance comparison.
+
+## Fixed-length A/B
+
+The optional `ab` phase measures MI350X TP4 only: 8,192 input tokens, 1,024
+output tokens, approximately 70% shared prefix, C4/C8/C16, and five measured
+waves after warming each shape. Six fresh servers reverse the order:
+BF16, NVFP4, MXFP4, MXFP4, NVFP4, BF16. The first two modes use the exact
+#4803 head; MXFP4 uses the exact #4806 head. The control is #4803 with the
+new feature disabled, not a measurement of current upstream main.
+
+All arms use the same checkpoint, image, requests, TP4, FP8 K/V, token capacity,
+and synthetic DSpark acceptance 4.04. Synthetic acceptance is only for timing;
+accuracy uses real acceptance. Record actual cached-token counts, per-wave
+throughput, prompt hashes, GPU samples, and provider selection. Compute uplift
+from total output tokens divided by total measured time, and report repeat
+drift. These measurements support MI350X claims only; MI355X remains separate.

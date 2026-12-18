@@ -1,14 +1,14 @@
-name: MiniMax PR correctness
+name: MiniMax PR validation
 run-name: "MI350X MiniMax | PR4803 + PR4806 | ${{ inputs.phase }}"
 on:
   workflow_dispatch:
     inputs:
       phase:
-        description: Correctness validation only
+        description: Select validation phase
         type: choice
         required: true
         default: kernels
-        options: [kernels, serving, accuracy]
+        options: [kernels, serving, accuracy, ab]
 permissions:
   contents: read
 concurrency:
@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   validate:
-    if: github.repository == 'ajith-sirra-amd/tokenspeed'
+    if: github.repository == 'ajith-sirra-amd/tokenspeed' && inputs.phase != 'ab'
     runs-on: [self-hosted, Linux, X64, mi350x-02]
     timeout-minutes: 60
     strategy:
@@ -60,3 +60,45 @@ jobs:
           if docker container inspect "$container" >/dev/null 2>&1; then
             docker rm -f "$container"
           fi
+
+  ab:
+    if: github.repository == 'ajith-sirra-amd/tokenspeed' && inputs.phase == 'ab'
+    name: MI350X TP4 | BF16 vs NVFP4 vs MXFP4
+    runs-on: [self-hosted, Linux, X64, mi350x-02]
+    timeout-minutes: 120
+    steps:
+      - name: Verify runner
+        run: test "$RUNNER_NAME" = tokenspeed-mi350x-02
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare both directions with fresh servers
+        env:
+          VALIDATION_PHASE: ab
+        run: |
+          set -Eeuo pipefail
+          for trial in 1-bfloat16 2-nvfp4 3-mxfp4 4-mxfp4 5-nvfp4 6-bfloat16; do
+            export VALIDATION_CASE="$trial"
+            export INDEX_DTYPE="${trial#*-}"
+            export PR_SOURCE=c291d4b7175734e0c1b9668bf20b8bd232e6f240
+            if [[ "$INDEX_DTYPE" == mxfp4 ]]; then
+              export PR_SOURCE=4540421a6d5834508c47672ab1ba74c4e3b45083
+            fi
+            bash .github/minimax-pr-validate.sh
+          done
+      - name: Save A/B evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: minimax-mi350x-ab-${{ github.run_id }}
+          path: |
+            ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}
+            !${{ runner.workspace }}/.minimax-results/${{ github.run_id }}/**/source/**
+          if-no-files-found: error
+      - name: Clean this run's containers
+        if: always()
+        run: |
+          for trial in 1-bfloat16 2-nvfp4 3-mxfp4 4-mxfp4 5-nvfp4 6-bfloat16; do
+            container="ts-minimax-pr-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${trial}"
+            if docker container inspect "$container" >/dev/null 2>&1; then docker rm -f "$container"; fi
+          done
