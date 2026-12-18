@@ -41,7 +41,7 @@ cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 mounts=()
-if [[ "$VALIDATION_PHASE" != kernels ]]; then
+if [[ "$VALIDATION_PHASE" != kernels && "$VALIDATION_PHASE" != comm ]]; then
     [[ -d "$model_cache" ]]
     mounts+=(--mount "type=bind,src=$model_cache,dst=/models,readonly")
     # The mounted cache lacks this small asset; fetch only the pinned template.
@@ -67,8 +67,10 @@ exec {minimax_gpu_lock}>/tmp/tokenspeed-minimax-gpu.lock
 flock -n "$minimax_gpu_lock"
 python3 .github/minimax-host-admission.py --output "$result_dir/admission.json" --wait-seconds 30
 visible=0
-if [[ "$VALIDATION_PHASE" == serving || "$VALIDATION_PHASE" == qualify ]]; then visible=0,1,2,3,4,5,6,7; fi
+if [[ "$VALIDATION_PHASE" == serving || "$VALIDATION_PHASE" == qualify || "$VALIDATION_PHASE" == comm ]]; then visible=0,1,2,3,4,5,6,7; fi
 if [[ "$VALIDATION_PHASE" == accuracy || "$VALIDATION_PHASE" == ab ]]; then visible=0,1,2,3; fi
+deadline_seconds=5400
+if [[ "$VALIDATION_PHASE" == comm ]]; then deadline_seconds=1150; fi
 docker run --rm --name "$container" \
     --device /dev/kfd --device /dev/dri --shm-size 32g \
     --mount "type=bind,src=$result_dir/source,dst=/candidate,readonly" \
@@ -80,5 +82,5 @@ docker run --rm --name "$container" \
     -e ROCR_VISIBLE_DEVICES="$visible" -e PYTHONUNBUFFERED=1 \
     -e TRITON_CACHE_DIR=/jit -e TOKENSPEED_KERNEL_VERBOSE=1 \
     -e PR_SOURCE -e INDEX_DTYPE -e VALIDATION_PHASE \
-    --entrypoint timeout "$image" --signal=TERM --kill-after=20 5400 \
+    --entrypoint timeout "$image" --signal=TERM --kill-after=20 "$deadline_seconds" \
     bash /checks/minimax-pr-container.sh 2>&1 | tee "$result_dir/checks.log"

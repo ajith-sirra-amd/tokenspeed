@@ -30,6 +30,26 @@ if [[ "$VALIDATION_PHASE" == qualify ]]; then
     exit 0
 fi
 case "$VALIDATION_PHASE" in
+comm)
+    timeout --signal=TERM --kill-after=20 600 python3 -m pytest -v \
+        test/runtime/amd/test_draft_gemma_reduce_norm.py \
+        --junitxml=/results/gemma-communication.xml
+    timeout --signal=TERM --kill-after=20 240 python3 -m pytest -v \
+        tokenspeed-kernel/test/amd/gfx950/ops/test_iris_residual_rmsnorm.py \
+        -k test_lamport_residual_rmsnorm_matches_the_unfused_path \
+        --junitxml=/results/ordinary-communication.xml
+    python3 - <<'VERIFY'
+from pathlib import Path
+import xml.etree.ElementTree as ET
+for name in ('gemma-communication', 'ordinary-communication'):
+    root = ET.parse(Path('/results') / f'{name}.xml')
+    assert len(root.findall('.//testcase')) == 2, name
+    assert not any(root.findall(f'.//{tag}') for tag in ('failure', 'error', 'skipped')), name
+VERIFY
+    for tp in 4 8; do
+        timeout --signal=TERM --kill-after=20 120 python3 -m torch.distributed.run --standalone --nproc-per-node "$tp" /checks/minimax-comm-bench.py
+    done
+    ;;
 kernels)
     tests=(tokenspeed-kernel/test/ops/test_msa_nvfp4_index.py tokenspeed-kernel/test/amd/gfx950/ops/attention/test_gluon_msa_nvfp4_indexer.py)
     if [[ "$INDEX_DTYPE" == mxfp4 ]]; then

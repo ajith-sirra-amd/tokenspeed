@@ -1,5 +1,5 @@
 name: MiniMax PR validation
-run-name: "MI350X MiniMax | ${{ inputs.candidate }} | ${{ inputs.phase }}"
+run-name: "${{ inputs.phase == 'comm' && 'MI350X | draft all-reduce TP4+TP8' || format('MI350X MiniMax | {0} | {1}', inputs.candidate, inputs.phase) }}"
 on:
   workflow_dispatch:
     inputs:
@@ -8,13 +8,17 @@ on:
         type: choice
         required: true
         default: kernels
-        options: [kernels, serving, accuracy, ab, qualify]
+        options: [kernels, serving, accuracy, ab, qualify, comm]
       candidate:
         description: PR to validate (both required for automatic A/B)
         type: choice
         required: true
         default: both
         options: [both, '4803', '4806']
+      comm_source:
+        description: Exact research source SHA (required for comm phase)
+        type: string
+        default: ''
       setup_run:
         description: Reuse successful setup from this run ID (empty builds dependencies)
         type: string
@@ -102,7 +106,7 @@ jobs:
     needs: prepare
     if: >-
       always() && needs.prepare.result == 'success' &&
-      github.repository == 'ajith-sirra-amd/tokenspeed' && inputs.phase != 'ab'
+      github.repository == 'ajith-sirra-amd/tokenspeed' && inputs.phase != 'ab' && inputs.phase != 'comm'
     runs-on: [self-hosted, Linux, X64, mi350x-02]
     timeout-minutes: 100
     strategy:
@@ -198,3 +202,40 @@ jobs:
             ${{ runner.workspace }}/.minimax-results/50253216088/mxfp4/image.txt
             ${{ runner.workspace }}/.minimax-results/50253216088/mxfp4/packages.txt
           if-no-files-found: error
+
+  comm:
+    needs: prepare
+    if: >-
+      always() && needs.prepare.result == 'success' && inputs.phase == 'comm' &&
+      github.repository == 'ajith-sirra-amd/tokenspeed'
+    name: MI350X TP4+TP8 | draft all-reduce
+    runs-on: [self-hosted, Linux, X64, mi350x-02]
+    timeout-minutes: 25
+    env:
+      PR_SOURCE: ${{ inputs.comm_source }}
+      INDEX_DTYPE: mxfp4
+      VALIDATION_CASE: draft-comm
+      VALIDATION_PHASE: comm
+    steps:
+      - name: Verify runner
+        run: test "$RUNNER_NAME" = tokenspeed-mi350x-02
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check fusion and compare communication
+        timeout-minutes: 20
+        run: bash .github/minimax-pr-validate.sh
+      - name: Save communication evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: minimax-draft-comm-${{ github.run_id }}
+          path: |
+            ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}/draft-comm
+            !${{ runner.workspace }}/.minimax-results/${{ github.run_id }}/draft-comm/**/source/**
+          if-no-files-found: error
+      - name: Clean this run's container
+        if: always()
+        run: |
+          container="ts-minimax-pr-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-draft-comm"
+          if docker container inspect "$container" >/dev/null 2>&1; then docker rm -f "$container"; fi
