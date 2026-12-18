@@ -86,6 +86,8 @@ def check_serving(tp, tokenizer):
         "ts",
         "serve",
         str(MODEL),
+        "--tokenizer",
+        str(RESULTS / "tokenizer"),
         "--served-model-name",
         "minimax-m3.1-flash",
         "--trust-remote-code",
@@ -136,6 +138,14 @@ def check_serving(tp, tokenizer):
         try:
             deadline = time.monotonic() + 900
             while True:
+                startup_log = (output / "server.log").read_text()
+                if (
+                    "Failed to read chat template file" in startup_log
+                    or "tokenizer_load_failed" in startup_log
+                ):
+                    raise RuntimeError(
+                        "Gateway tokenizer registration failed; see server.log"
+                    )
                 if server.poll() is not None:
                     raise RuntimeError(f"TP{tp} server exited: {server.returncode}")
                 try:
@@ -237,9 +247,33 @@ def main():
     from transformers import AutoTokenizer
 
     verify_checkpoint()
+    tokenizer = AutoTokenizer.from_pretrained(MODEL, trust_remote_code=True)
+    template = tokenizer.get_chat_template()
+    if (
+        not isinstance(template, str)
+        or not template.strip()
+        or not any(marker in template for marker in ("{%", "{{"))
+    ):
+        raise ValueError("Checkpoint tokenizer has no usable Jinja chat template")
+    token_dir = RESULTS / "tokenizer"
+    tokenizer.save_pretrained(token_dir)
+    # SMG requires a materialized template; retain the checkpoint's exact text.
+    (token_dir / "chat_template.jinja").write_text(template)
+    probe = [{"role": "user", "content": "What is 1 + 1?"}]
+    expected = tokenizer.apply_chat_template(
+        probe, tokenize=True, add_generation_prompt=True
+    )
+    staged = AutoTokenizer.from_pretrained(token_dir, trust_remote_code=True)
+    assert (
+        staged.apply_chat_template(probe, tokenize=True, add_generation_prompt=True)
+        == expected
+    )
+    save(
+        RESULTS / "tokenizer-check.json",
+        {"roundtrip_equal": True, "chat_template_bytes": len(template.encode())},
+    )
     if sys.argv[1:] == ["--verify-only"]:
         return
-    tokenizer = AutoTokenizer.from_pretrained(MODEL, trust_remote_code=True)
     for tp in (4, 8):
         check_serving(tp, tokenizer)
 

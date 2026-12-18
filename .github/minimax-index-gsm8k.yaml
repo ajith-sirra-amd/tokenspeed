@@ -9,6 +9,7 @@ server:
   command: >-
     HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
     ts serve "$MINIMAX_MODEL"
+    --tokenizer /results/tokenizer
     --served-model-name MiniMaxAI/MiniMax-M3.1-Flash
     --trust-remote-code --tensor-parallel-size 4
     --dtype bfloat16 --kv-cache-dtype fp8_e4m3
