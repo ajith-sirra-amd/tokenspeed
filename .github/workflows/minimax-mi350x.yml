@@ -25,10 +25,10 @@ jobs:
       matrix:
         include:
           - pr: '4803'
-            source: c291d4b7175734e0c1b9668bf20b8bd232e6f240
+            source: 3803d0450b8b09d3a34f564239c59e9ba048c658
             dtype: nvfp4
           - pr: '4806'
-            source: 4540421a6d5834508c47672ab1ba74c4e3b45083
+            source: 7907f3c692c042a3cda5489ea75463730899a2e5
             dtype: mxfp4
     name: "PR${{ matrix.pr }} | ${{ inputs.phase }}"
     env:
@@ -80,9 +80,9 @@ jobs:
           for trial in 1-bfloat16 2-nvfp4 3-mxfp4 4-mxfp4 5-nvfp4 6-bfloat16; do
             export VALIDATION_CASE="$trial"
             export INDEX_DTYPE="${trial#*-}"
-            export PR_SOURCE=c291d4b7175734e0c1b9668bf20b8bd232e6f240
+            export PR_SOURCE=3803d0450b8b09d3a34f564239c59e9ba048c658
             if [[ "$INDEX_DTYPE" == mxfp4 ]]; then
-              export PR_SOURCE=4540421a6d5834508c47672ab1ba74c4e3b45083
+              export PR_SOURCE=7907f3c692c042a3cda5489ea75463730899a2e5
             fi
             bash .github/minimax-pr-validate.sh
           done
