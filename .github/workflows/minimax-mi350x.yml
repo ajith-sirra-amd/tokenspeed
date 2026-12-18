@@ -1,5 +1,5 @@
 name: MiniMax PR validation
-run-name: "MI350X MiniMax | PR4803 + PR4806 | ${{ inputs.phase }}"
+run-name: "MI350X MiniMax | ${{ inputs.candidate }} | ${{ inputs.phase }}"
 on:
   workflow_dispatch:
     inputs:
@@ -9,6 +9,16 @@ on:
         required: true
         default: kernels
         options: [kernels, serving, accuracy, ab, qualify]
+      candidate:
+        description: PR to validate (both required for automatic A/B)
+        type: choice
+        required: true
+        default: both
+        options: [both, '4803', '4806']
+      setup_run:
+        description: Reuse successful setup from this run ID (empty builds dependencies)
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -16,7 +26,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   wheels:
-    if: github.repository == 'ajith-sirra-amd/tokenspeed'
+    if: github.repository == 'ajith-sirra-amd/tokenspeed' && inputs.setup_run == ''
     name: CPU | prepare offline dependencies
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -39,6 +49,9 @@ jobs:
 
   prepare:
     needs: wheels
+    if: >-
+      always() && github.repository == 'ajith-sirra-amd/tokenspeed' &&
+      (needs.wheels.result == 'success' || inputs.setup_run != '')
     name: CPU | refresh AMD runtime image
     runs-on: [self-hosted, Linux, X64, mi350x-02]
     timeout-minutes: 30
@@ -51,12 +64,30 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
+        if: inputs.setup_run == ''
         with:
           name: minimax-offline-dependencies
           path: .minimax-wheels
       - name: Prepare image without GPU devices
+        if: inputs.setup_run == ''
         timeout-minutes: 25
         run: bash .github/minimax-pr-prepare.sh
+      - name: Reuse immutable image and cached evaluation client
+        if: inputs.setup_run != ''
+        env:
+          SETUP_RUN: ${{ inputs.setup_run }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$SETUP_RUN" =~ ^[0-9]+$ ]]
+          previous="$RUNNER_WORKSPACE/.minimax-results/$SETUP_RUN/setup"
+          current="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID/setup"
+          image=$(cat "$previous/image.txt")
+          [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker image inspect "$image" --format '{{.Id}}'
+          test -x "$RUNNER_WORKSPACE/.minimax-index-validation/eval-client/venv/bin/evalscope"
+          mkdir -p "$current"
+          cp "$previous/image.txt" "$current/image.txt"
+          printf '%s\n' "$SETUP_RUN" > "$current/reused-setup-run.txt"
       - name: Save setup evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -69,24 +100,20 @@ jobs:
 
   validate:
     needs: prepare
-    if: github.repository == 'ajith-sirra-amd/tokenspeed' && inputs.phase != 'ab'
+    if: >-
+      always() && needs.prepare.result == 'success' &&
+      github.repository == 'ajith-sirra-amd/tokenspeed' && inputs.phase != 'ab'
     runs-on: [self-hosted, Linux, X64, mi350x-02]
     timeout-minutes: 100
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
-        include:
-          - pr: '4803'
-            source: 8756d8cba1ee50e1eba0fed12d7ddee0f554cf11
-            dtype: nvfp4
-          - pr: '4806'
-            source: 7f35d96e1641c21a84be5aee9785aa5122925259
-            dtype: mxfp4
+        pr: ${{ fromJSON(inputs.candidate == 'both' && '["4803","4806"]' || format('["{0}"]', inputs.candidate)) }}
     name: "PR${{ matrix.pr }} | ${{ inputs.phase }}"
     env:
-      PR_SOURCE: ${{ matrix.source }}
-      INDEX_DTYPE: ${{ matrix.dtype }}
+      PR_SOURCE: ${{ matrix.pr == '4803' && '8756d8cba1ee50e1eba0fed12d7ddee0f554cf11' || '7f35d96e1641c21a84be5aee9785aa5122925259' }}
+      INDEX_DTYPE: ${{ matrix.pr == '4803' && 'nvfp4' || 'mxfp4' }}
       VALIDATION_PHASE: ${{ inputs.phase }}
     steps:
       - name: Verify runner
@@ -103,8 +130,8 @@ jobs:
         with:
           name: minimax-pr${{ matrix.pr }}-${{ inputs.phase }}-${{ github.run_id }}
           path: |
-            ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}/${{ matrix.dtype }}
-            !${{ runner.workspace }}/.minimax-results/${{ github.run_id }}/${{ matrix.dtype }}/source/**
+            ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}/${{ env.INDEX_DTYPE }}
+            !${{ runner.workspace }}/.minimax-results/${{ github.run_id }}/${{ env.INDEX_DTYPE }}/**/source/**
           if-no-files-found: error
       - name: Clean this run's container
         if: always()
@@ -118,7 +145,7 @@ jobs:
     needs: [prepare, validate]
     if: >-
       always() && needs.prepare.result == 'success' &&
-      (inputs.phase == 'ab' || (inputs.phase == 'qualify' && needs.validate.result == 'success'))
+      (inputs.phase == 'ab' || (inputs.phase == 'qualify' && inputs.candidate == 'both' && needs.validate.result == 'success'))
     name: MI350X TP4 | BF16 vs NVFP4 vs MXFP4
     runs-on: [self-hosted, Linux, X64, mi350x-02]
     timeout-minutes: 120

@@ -25,7 +25,7 @@ set -Eeuo pipefail
 [[ "$INDEX_DTYPE" == nvfp4 || "$INDEX_DTYPE" == mxfp4 || ( "$VALIDATION_PHASE" == ab && "$INDEX_DTYPE" == bfloat16 ) ]]
 validation_case=${VALIDATION_CASE:-$INDEX_DTYPE}
 [[ "$validation_case" =~ ^[a-z0-9-]+$ ]]
-result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID/$validation_case"
+result_dir="$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID/$validation_case/attempt-$GITHUB_RUN_ATTEMPT"
 cache_dir="$RUNNER_WORKSPACE/.minimax-index-validation"
 model_cache=/home/asirra/TS_Runner/_work/.minimax-model-cache
 mkdir -p "$result_dir/source" "$cache_dir/triton-cache" "$cache_dir/eval-client"

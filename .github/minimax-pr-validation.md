@@ -6,6 +6,12 @@ fresh TP4/TP8 serving, and full accuracy for both heads; fixed-length A/B runs
 automatically only after both pass. Individual phases remain available. No
 agentic workload runs here.
 
+Select one PR when only that candidate needs a retry. `setup_run` reuses an
+existing immutable image and cached evaluation client; the installer still
+verifies that native engine sources match. Results use a separate directory
+for every Actions attempt, preserving earlier evidence and allowing serving
+checks to create fresh output directories on retries.
+
 Each job records the exact source SHA and image, copies reviewed Python sources
 into both the installed packages and image checkout, and refuses to allocate GPUs
 when another process is present. Containers use the `ts-minimax` prefix; cleanup
