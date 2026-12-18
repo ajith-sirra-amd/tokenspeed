@@ -10,7 +10,8 @@ when another process is present. Containers use the `ts-minimax` prefix; cleanup
 only removes the current job's container. The cached model is mounted read-only.
 
 Kernel checks include cache release/resume and require zero skipped tests.
-Serving checks stage the checkpoint tokenizer and its exact chat template,
+Serving checks fetch only the missing chat template from the pinned model
+revision, verify its SHA256, and stage it with the checkpoint tokenizer. They
 verify identical prompt tokenization, start fresh TP4 and TP8 servers, confirm the requested Gluon
 provider, and verify prefix reuse. Accuracy uses all 1,319 GSM8K questions,
 real DSpark acceptance, a 95% floor, and an independent recount of saved answers.

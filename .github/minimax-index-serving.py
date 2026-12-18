@@ -248,7 +248,16 @@ def main():
 
     verify_checkpoint()
     tokenizer = AutoTokenizer.from_pretrained(MODEL, trust_remote_code=True)
-    template = tokenizer.get_chat_template()
+    # Use the publisher's template from the exact checkpoint revision.
+    template = (RESULTS / "chat_template.jinja").read_text()
+    if (
+        tokenizer.chat_template is not None
+        and tokenizer.get_chat_template() != template
+    ):
+        raise ValueError(
+            "Mounted tokenizer template differs from the pinned publisher asset"
+        )
+    tokenizer.chat_template = template
     if (
         not isinstance(template, str)
         or not template.strip()

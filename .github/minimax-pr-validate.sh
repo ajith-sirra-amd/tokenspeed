@@ -42,6 +42,20 @@ mounts=()
 if [[ "$VALIDATION_PHASE" != kernels ]]; then
     [[ -d "$model_cache" ]]
     mounts+=(--mount "type=bind,src=$model_cache,dst=/models,readonly")
+    # The mounted cache lacks this small asset; fetch only the pinned template.
+    python3 - "$result_dir/chat_template.jinja" <<'TEMPLATE'
+import hashlib
+import sys
+import urllib.request
+from pathlib import Path
+url = "https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash/resolve/ce7f4df87d2e05262f5775f373dac4772f134041/chat_template.jinja"
+with urllib.request.urlopen(url, timeout=30) as response:
+    data = response.read()
+expected = "961e3f96b2c08d26555efdfeb3b384d5e81181bf0cfc04edbadc31c6e507b431"
+assert hashlib.sha256(data).hexdigest() == expected, "Checkpoint chat template digest mismatch"
+Path(sys.argv[1]).write_bytes(data)
+print(f"Verified official checkpoint chat template: {len(data)} bytes; sha256={expected}", flush=True)
+TEMPLATE
 fi
 if [[ "$VALIDATION_PHASE" == accuracy ]]; then
     docker run --rm --name "$container" \
