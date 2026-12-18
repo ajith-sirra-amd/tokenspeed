@@ -34,8 +34,10 @@ different order; a microbenchmark cannot establish unchanged model accuracy.
    callers, rows 1/7/8/32/64/128, widths 4096/6144, graph replay after weight
    updates, restored mailboxes and no new JIT variants as row counts change.
 2. Short MI350X microbenchmark: RCCL + Gemma norm, Iris + Gemma norm, and
-   fused Iris + Gemma norm. Time graph replay on every rank and report the
-   slowest rank. Include identical input reset copies for all routes. These
+   both fused Iris variants: cached BF16 gain and the proposed FP32 offset.
+   Time graph replay on every rank and report the
+   slowest rank. Capture 20 operations per graph to amortize host submission,
+   and include identical input reset copies for all routes. These
    are isolated timings, not serving throughput.
 3. Fresh-server trace: prove the intended kernel executes in MiniMax's
    actual DSpark path and count remaining RCCL calls. Another prepared fusion
@@ -63,3 +65,35 @@ The old profile's estimate of 0.3–0.5 ms saved per step is a hypothesis,
 not a measured gain. If a candidate accelerates fraction `f` of a step by
 factor `s`, the ideal step speedup is `1 / (1 - f + f/s)`. Fresh kernel
 measurements and end-to-end results are needed before projecting a gain.
+
+
+## Current provider review
+
+The completed 8K fixed-length run selects
+`gluon_mxfp8_precomputed_moe_apply_gfx950` for experts and sets
+`comm_fusion_max_num_tokens=2048`. The general fused Gemma path can therefore
+already serve the draft if its preparation succeeds. The old profile's
+unfused RCCL timings do not establish a speedup over the current build.
+
+The second proposal, deferred MoE combine, also needs adaptation:
+
+- Current expert down projections produce FP32 route rows. The provider
+  explicitly does not support deferred finalize.
+- Current combine masks invalid IDs before reading route storage, multiplies
+  and adds in FP32 slot order with contraction disabled, then rounds to BF16.
+- The existing Iris deferred combine expects BF16 route rows and uses FMAs.
+  It cannot consume the current FP32 rows by changing a capability flag.
+
+Prepare a separate FP32-route Gluon epilogue, retaining invalid-ID masks,
+separate multiply/add, routed-output BF16 rounding, and the shared-expert add
+before reduction. Test repeated IDs, invalid uninitialized rows, cancellation,
+shared/no-shared, changed batches and TP4/TP8 graph replay. Include staging
+cost in timing and prove real-model accuracy before enabling it.
+
+## Validation status
+
+The source and harness pass full-repository pre-commit checks. The first
+[communication run](https://github.com/ajith-sirra-amd/tokenspeed/actions/runs/50273248508)
+stopped at host admission because GPUs 4 and 7 were occupied, before the test
+container launched. No GPU correctness or latency result exists for this
+candidate yet. Other processes were left running; retry requires an idle node.
