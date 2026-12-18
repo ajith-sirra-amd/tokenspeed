@@ -114,8 +114,11 @@ def main():
                 torch.testing.assert_close(output[1], expected[1], rtol=0, atol=0)
                 dist.barrier()
                 graph = torch.cuda.CUDAGraph()
+                # Amortize Python graph submission: one replay contains 20
+                # collectives, each with the same reset copies on every route.
                 with torch.cuda.graph(graph):
-                    output = execute(route)
+                    for _ in range(20):
+                        output = execute(route)
                 graphs[route] = graph
             timings = {route: [] for route in graphs}
             for repeat in range(6):
@@ -136,7 +139,7 @@ def main():
                         graph.replay()
                     end.record()
                     end.synchronize()
-                    microseconds = start.elapsed_time(end) * 1000 / 100
+                    microseconds = start.elapsed_time(end) * 1000 / (100 * 20)
                     slowest = torch.tensor(
                         microseconds, device=device, dtype=torch.float64
                     )
@@ -183,6 +186,7 @@ def main():
                     "gpu": torch.cuda.get_device_name(),
                     "tp": world,
                     "reset_copies_included": True,
+                    "operations_per_graph": 20,
                     "end_to_end": False,
                     "results": reports,
                 },
