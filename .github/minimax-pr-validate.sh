@@ -62,11 +62,17 @@ fi
 if [[ "$VALIDATION_PHASE" == accuracy ]]; then
     docker run --rm --name "$container" \
         --mount "type=bind,src=$cache_dir/eval-client,dst=/client" \
-        --entrypoint bash "$image" -ec '
+        -e UV_CACHE_DIR=/client/uv-cache -e UV_HTTP_TIMEOUT=30 -e UV_HTTP_RETRIES=2 \
+        --entrypoint timeout "$image" --signal=TERM --kill-after=10 300 bash -ec '
           if ! /client/venv/bin/python -c "from importlib.metadata import version; assert version(\"evalscope\") == \"1.11.1\"" 2>/dev/null; then
-              python3 -m venv /client/venv
-              /client/venv/bin/python -m pip install "evalscope[perf]==1.11.1"
-          fi'
+              python3 -m uv venv --seed --clear /client/venv
+              python3 -m uv pip install --python /client/venv/bin/python \
+                  --default-index https://pypi.org/simple "evalscope[perf]==1.11.1"
+          fi
+          /client/venv/bin/evalscope eval --help >/dev/null
+          /client/venv/bin/python -m pip freeze > /client/packages.txt
+        ' 2>&1 | tee "$result_dir/client-install.log"
+    cp "$cache_dir/eval-client/packages.txt" "$result_dir/client-packages.txt"
 fi
 exec {minimax_gpu_lock}>/tmp/tokenspeed-minimax-gpu.lock
 flock -n "$minimax_gpu_lock"

@@ -15,6 +15,8 @@ revision, verify its SHA256, and stage it with the checkpoint tokenizer. They
 verify identical prompt tokenization, start fresh TP4 and TP8 servers, confirm the requested Gluon
 provider, and verify prefix reuse. Accuracy uses all 1,319 GSM8K questions,
 real DSpark acceptance, a 95% floor, and an independent recount of saved answers.
+The CPU evaluation client uses the repository's `uv` installation method with
+a persistent download cache and a five-minute setup deadline before GPU admission.
 MI355X is still required for the performance comparison.
 
 ## Fixed-length A/B
