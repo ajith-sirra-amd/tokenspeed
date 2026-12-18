@@ -102,3 +102,16 @@ jobs:
             container="ts-minimax-pr-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${trial}"
             if docker container inspect "$container" >/dev/null 2>&1; then docker rm -f "$container"; fi
           done
+      - name: Recover completed kernel reports after the upload connection reset
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: minimax-pr4806-kernels-50253216088-recovered
+          path: |
+            ${{ runner.workspace }}/.minimax-results/50253216088/mxfp4/*.xml
+            ${{ runner.workspace }}/.minimax-results/50253216088/mxfp4/source-sha.txt
+            ${{ runner.workspace }}/.minimax-results/50253216088/mxfp4/checks.log
+            ${{ runner.workspace }}/.minimax-results/50253216088/mxfp4/installed-source.json
+            ${{ runner.workspace }}/.minimax-results/50253216088/mxfp4/image.txt
+            ${{ runner.workspace }}/.minimax-results/50253216088/mxfp4/packages.txt
+          if-no-files-found: error
