@@ -304,13 +304,18 @@ def _reduce_norm(
     if tp.tp_size <= 1:
         return norm(hidden_states, residual)
     rows = hidden_states.shape[0]
-    if fused is not None and 0 < rows <= fused.max_rows and norm.weight_offset == 0:
+    if fused is not None and 0 < rows <= fused.max_rows:
         from tokenspeed_kernel.ops.communication.iris import (
             iris_lamport_residual_rmsnorm,
         )
 
         return iris_lamport_residual_rmsnorm(
-            fused, hidden_states, residual, norm.weight, norm.variance_epsilon
+            fused,
+            hidden_states,
+            residual,
+            norm.weight,
+            norm.variance_epsilon,
+            weight_offset=norm.weight_offset,
         )
     return norm(all_reduce(hidden_states, tp.tp_group), residual)
 

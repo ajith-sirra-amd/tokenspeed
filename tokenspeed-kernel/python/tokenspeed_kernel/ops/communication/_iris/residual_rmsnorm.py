@@ -104,21 +104,24 @@ class LamportResidualRMSNorm:
         weight: torch.Tensor,
         eps: float,
         *,
+        weight_offset: float,
         norm_out: torch.Tensor | None = None,
         residual_out: torch.Tensor | None = None,
         fp8_out: torch.Tensor | None = None,
         fp8_scales_out: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Return ``(rmsnorm(sum + residual) * weight, sum + residual)``.
+        """Return the normalized sum scaled by ``weight + weight_offset``.
 
         ``sum`` is the BF16-rounded group sum of ``tensor``; the residual add
         stays in FP32 for the norm and is rounded to BF16 when stored, as
-        ``rmsnorm(x, weight, eps, residual=residual)`` computes it.
+        ``rmsnorm(x, weight.float() + weight_offset, eps, residual=residual)``.
 
         Args:
             tensor: BF16 ``[rows, width]`` partial, at most ``max_rows`` rows.
             residual: BF16 ``[rows, width]`` residual, the same on every rank.
             weight: ``[width]`` RMSNorm weight.
+            weight_offset: Model-constant offset added to weight in FP32;
+                zero for RMSNorm, one for Gemma RMSNorm.
             eps: RMSNorm epsilon, a model constant (it is compiled in).
             norm_out: Contiguous BF16 ``[rows, width]`` destination of the
                 normalized rows, such as a row window of a larger output; a
@@ -154,6 +157,7 @@ class LamportResidualRMSNorm:
             residual_out,
             fp8_out,
             fp8_scales_out,
+            weight_offset=weight_offset,
             moe_combine=False,
             top_k=1,
             has_shared=False,
@@ -222,6 +226,7 @@ class LamportResidualRMSNorm:
             residual_out,
             fp8_out,
             fp8_scales_out,
+            weight_offset=0.0,
             moe_combine=True,
             top_k=top_k,
             has_shared=has_shared,
@@ -241,6 +246,7 @@ class LamportResidualRMSNorm:
         fp8_out: torch.Tensor | None,
         fp8_scales_out: torch.Tensor | None,
         *,
+        weight_offset: float,
         moe_combine: bool,
         top_k: int,
         has_shared: bool,
@@ -280,6 +286,7 @@ class LamportResidualRMSNorm:
             WIDTH=width,
             MAX_LOCAL_ROWS=self.max_local_rows,
             EPS=eps,
+            WEIGHT_OFFSET=weight_offset,
             CHUNKS=self.CHUNKS,
             ELEMENTS_PER_THREAD=triton.next_power_of_2(
                 triton.cdiv(width, 64 * self.NUM_WARPS)
@@ -578,6 +585,7 @@ def _iris_residual_rmsnorm_finish(
     row,
     WIDTH: gl.constexpr,
     EPS: gl.constexpr,
+    WEIGHT_OFFSET: gl.constexpr,
     ELEMENTS_PER_THREAD: gl.constexpr,
     NUM_WARPS: gl.constexpr,
     FP8_OUT: gl.constexpr,
@@ -610,6 +618,9 @@ def _iris_residual_rmsnorm_finish(
     weight = gl.amd.cdna4.buffer_load(weight_ptr, columns, mask=in_row, other=0.0).to(
         gl.float32
     )
+    # Match Gemma RMSNorm without first rounding 1 + weight to BF16.
+    if WEIGHT_OFFSET != 0:
+        weight += WEIGHT_OFFSET
     lane = gl.arange(0, THREADS, layout=gl.SliceLayout(1, word_layout))
     word = gl.arange(0, WORDS, layout=gl.SliceLayout(0, word_layout))
     pair = lane[:, None] * WORDS + word[None, :]
@@ -667,6 +678,7 @@ def iris_lamport_residual_rmsnorm(
     WIDTH: gl.constexpr,
     MAX_LOCAL_ROWS: gl.constexpr,
     EPS: gl.constexpr,
+    WEIGHT_OFFSET: gl.constexpr,
     CHUNKS: gl.constexpr,
     ELEMENTS_PER_THREAD: gl.constexpr,
     NUM_WARPS: gl.constexpr,
@@ -708,6 +720,7 @@ def iris_lamport_residual_rmsnorm(
             row,
             WIDTH,
             EPS,
+            WEIGHT_OFFSET,
             ELEMENTS_PER_THREAD,
             NUM_WARPS,
             FP8_OUT,

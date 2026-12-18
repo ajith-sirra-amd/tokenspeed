@@ -733,6 +733,8 @@ def iris_lamport_residual_rmsnorm(
     residual: torch.Tensor,
     weight: torch.Tensor,
     eps: float,
+    *,
+    weight_offset: float,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Sum ``tensor`` over the group, add ``residual`` and apply RMSNorm.
 
@@ -741,14 +743,17 @@ def iris_lamport_residual_rmsnorm(
         tensor: BF16 ``[rows, hidden]`` partial, at most the prepared rows.
         residual: BF16 ``[rows, hidden]`` residual, the same on every rank.
         weight: ``[hidden]`` RMSNorm weight.
+        weight_offset: Model-constant offset added in FP32 before scaling;
+            zero for RMSNorm, one for Gemma RMSNorm.
         eps: RMSNorm epsilon, a model constant (it is compiled in).
 
     Returns:
         ``(normalized, residual_out)`` as new BF16 tensors, equal to
-        ``rmsnorm(all_reduce(tensor), weight, eps, residual=residual)`` with
+        ``rmsnorm(all_reduce(tensor), weight.float() + weight_offset, eps,
+        residual=residual)`` with
         the sum taken in FP32 rank order and rounded once to BF16.
     """
-    return state.run(tensor, residual, weight, eps)
+    return state.run(tensor, residual, weight, eps, weight_offset=weight_offset)
 
 
 def iris_quantized_residual_rmsnorm_supported(
@@ -1268,6 +1273,7 @@ class IrisAllReduceResidualRMSNorm(object):
                     residual[start:end],
                     weight,
                     eps,
+                    weight_offset=0.0,
                     norm_out=norm_out[start:end],
                     residual_out=residual_out[start:end],
                     fp8_out=fp8_out[start:end] if fp8 else None,

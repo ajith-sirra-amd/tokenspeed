@@ -124,7 +124,12 @@ def _check_residual_rmsnorm(rank, world_size, device):
         residual = torch.randn(9, width, device=device).bfloat16()
         weight = torch.randn(width, device=device).bfloat16()
         norm_out, residual_out = iris_lamport_residual_rmsnorm(
-            state, _contribution(base, negative_zero, rank, 0), residual, weight, EPS
+            state,
+            _contribution(base, negative_zero, rank, 0),
+            residual,
+            weight,
+            EPS,
+            weight_offset=0.0,
         )
         expected_norm, expected_residual = _unfused(
             base, negative_zero, residual, weight, 0, world_size
@@ -157,7 +162,9 @@ def _check_residual_rmsnorm(rank, world_size, device):
         outputs = []
         for index, (values, residual) in enumerate(zip(inputs, residuals)):
             outputs.append(
-                iris_lamport_residual_rmsnorm(state, values, residual, weight, EPS)
+                iris_lamport_residual_rmsnorm(
+                    state, values, residual, weight, EPS, weight_offset=0.0
+                )
             )
             if index == 2:
                 # Another collective on the group in between, as the target's
@@ -199,7 +206,7 @@ def _check_residual_rmsnorm(rank, world_size, device):
     for rows in (5, 100, 16):
         values = torch.ones((rows, width), device=device, dtype=torch.bfloat16)
         iris_lamport_residual_rmsnorm(
-            state, values, torch.zeros_like(values), weight, EPS
+            state, values, torch.zeros_like(values), weight, EPS, weight_offset=0.0
         )
     torch.cuda.synchronize()
     # Replay and reuse never moved the captured mailboxes.
@@ -284,7 +291,9 @@ def _check_moe_combine_across_gpus(rank, world_size, device):
             residual = torch.randn(rows, MOE_HIDDEN, device=device).bfloat16()
             dist.broadcast(residual, 0)
             fused = state.run_moe_combine(*routes, residual, weight, EPS)
-            unfused = state.run(_moe_combine(*routes), residual, weight, EPS)
+            unfused = state.run(
+                _moe_combine(*routes), residual, weight, EPS, weight_offset=0.0
+            )
             for got, want in zip(fused, unfused, strict=True):
                 assert torch.equal(got.view(torch.int16), want.view(torch.int16))
     torch.cuda.synchronize()
@@ -364,7 +373,9 @@ def _check_moe_combine_on_one_gpu(world_size):
                 )
             )
             unfused = on_every_rank(
-                lambda rank: states[rank].run(partials[rank], residual, weight, EPS)
+                lambda rank: states[rank].run(
+                    partials[rank], residual, weight, EPS, weight_offset=0.0
+                )
             )
             reduced = partials[0].float()
             for partial in partials[1:]:
@@ -578,6 +589,7 @@ def _check_fp8_outputs_on_one_gpu(world_size):
                     residual[start:end],
                     weight,
                     EPS,
+                    weight_offset=0.0,
                     **outputs,
                 )
 
@@ -609,6 +621,7 @@ def _check_fp8_outputs_on_one_gpu(world_size):
                     residual[start:end],
                     weight,
                     EPS,
+                    weight_offset=0.0,
                     **outputs,
                 )
 
