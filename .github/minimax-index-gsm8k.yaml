@@ -4,7 +4,7 @@ type: eval
 workflow_stage: model-test
 triggers: [manual]
 runner:
-  labels: [amd-mi35x-4gpu-test]
+  labels: [amd-mi350-4gpu]
 server:
   command: >-
     HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1

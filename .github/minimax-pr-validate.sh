@@ -33,7 +33,7 @@ git rev-parse HEAD > "$result_dir/harness-sha.txt"
 git fetch --depth 1 https://github.com/ajith-sirra-amd/tokenspeed.git "$PR_SOURCE"
 git archive "$PR_SOURCE" | tar -x -C "$result_dir/source"
 printf '%s\n' "$PR_SOURCE" > "$result_dir/source-sha.txt"
-image=$(cat "$RUNNER_WORKSPACE/.minimax-results/50006067721/image.txt")
+image=$(cat "$RUNNER_WORKSPACE/.minimax-results/$GITHUB_RUN_ID/setup/image.txt")
 [[ "$image" == sha256:* ]]
 docker image inspect "$image" --format '{{.Id}}' > "$result_dir/image.txt"
 container="ts-minimax-pr-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${validation_case}"
@@ -59,26 +59,15 @@ Path(sys.argv[1]).write_bytes(data)
 print(f"Verified official checkpoint chat template: {len(data)} bytes; sha256={expected}", flush=True)
 TEMPLATE
 fi
-if [[ "$VALIDATION_PHASE" == accuracy ]]; then
-    docker run --rm --name "$container" \
-        --mount "type=bind,src=$cache_dir/eval-client,dst=/client" \
-        -e UV_CACHE_DIR=/client/uv-cache -e UV_HTTP_TIMEOUT=30 -e UV_HTTP_RETRIES=2 \
-        --entrypoint timeout "$image" --signal=TERM --kill-after=10 300 bash -ec '
-          if ! /client/venv/bin/python -c "from importlib.metadata import version; assert version(\"evalscope\") == \"1.11.1\"" 2>/dev/null; then
-              python3 -m uv venv --seed --clear /client/venv
-              python3 -m uv pip install --python /client/venv/bin/python \
-                  --default-index https://pypi.org/simple "evalscope[perf]==1.11.1"
-          fi
-          /client/venv/bin/evalscope eval --help >/dev/null
-          /client/venv/bin/python -m pip freeze > /client/packages.txt
-        ' 2>&1 | tee "$result_dir/client-install.log"
+if [[ "$VALIDATION_PHASE" == accuracy || "$VALIDATION_PHASE" == qualify ]]; then
+    test -f "$cache_dir/eval-client/packages.txt"
     cp "$cache_dir/eval-client/packages.txt" "$result_dir/client-packages.txt"
 fi
 exec {minimax_gpu_lock}>/tmp/tokenspeed-minimax-gpu.lock
 flock -n "$minimax_gpu_lock"
 python3 .github/minimax-host-admission.py --output "$result_dir/admission.json" --wait-seconds 30
 visible=0
-if [[ "$VALIDATION_PHASE" == serving ]]; then visible=0,1,2,3,4,5,6,7; fi
+if [[ "$VALIDATION_PHASE" == serving || "$VALIDATION_PHASE" == qualify ]]; then visible=0,1,2,3,4,5,6,7; fi
 if [[ "$VALIDATION_PHASE" == accuracy || "$VALIDATION_PHASE" == ab ]]; then visible=0,1,2,3; fi
 docker run --rm --name "$container" \
     --device /dev/kfd --device /dev/dri --shm-size 32g \
@@ -91,5 +80,5 @@ docker run --rm --name "$container" \
     -e ROCR_VISIBLE_DEVICES="$visible" -e PYTHONUNBUFFERED=1 \
     -e TRITON_CACHE_DIR=/jit -e TOKENSPEED_KERNEL_VERBOSE=1 \
     -e PR_SOURCE -e INDEX_DTYPE -e VALIDATION_PHASE \
-    --entrypoint timeout "$image" --signal=TERM --kill-after=20 3000 \
+    --entrypoint timeout "$image" --signal=TERM --kill-after=20 5400 \
     bash /checks/minimax-pr-container.sh 2>&1 | tee "$result_dir/checks.log"

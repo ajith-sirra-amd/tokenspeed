@@ -8,27 +8,80 @@ on:
         type: choice
         required: true
         default: kernels
-        options: [kernels, serving, accuracy, ab]
+        options: [kernels, serving, accuracy, ab, qualify]
 permissions:
   contents: read
 concurrency:
   group: minimax-mi350x-02-bringup
   cancel-in-progress: false
 jobs:
+  wheels:
+    if: github.repository == 'ajith-sirra-amd/tokenspeed'
+    name: CPU | prepare offline dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build client wheels and fetch runtime wheels
+        run: bash .github/minimax-pr-wheels.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: minimax-offline-dependencies
+          path: .minimax-wheels
+          include-hidden-files: true
+          compression-level: 0
+          if-no-files-found: error
+
+  prepare:
+    needs: wheels
+    name: CPU | refresh AMD runtime image
+    runs-on: [self-hosted, Linux, X64, mi350x-02]
+    timeout-minutes: 30
+    env:
+      PR_SOURCE: 8756d8cba1ee50e1eba0fed12d7ddee0f554cf11
+    steps:
+      - name: Verify runner
+        run: test "$RUNNER_NAME" = tokenspeed-mi350x-02
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: minimax-offline-dependencies
+          path: .minimax-wheels
+      - name: Prepare image without GPU devices
+        timeout-minutes: 25
+        run: bash .github/minimax-pr-prepare.sh
+      - name: Save setup evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: minimax-setup-${{ github.run_id }}
+          path: |
+            ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}/setup/*.txt
+            ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}/setup/*.json
+            ${{ runner.workspace }}/.minimax-results/${{ github.run_id }}/setup/*.log
+
   validate:
+    needs: prepare
     if: github.repository == 'ajith-sirra-amd/tokenspeed' && inputs.phase != 'ab'
     runs-on: [self-hosted, Linux, X64, mi350x-02]
-    timeout-minutes: 60
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
         include:
           - pr: '4803'
-            source: 3803d0450b8b09d3a34f564239c59e9ba048c658
+            source: 8756d8cba1ee50e1eba0fed12d7ddee0f554cf11
             dtype: nvfp4
           - pr: '4806'
-            source: 7907f3c692c042a3cda5489ea75463730899a2e5
+            source: 7f35d96e1641c21a84be5aee9785aa5122925259
             dtype: mxfp4
     name: "PR${{ matrix.pr }} | ${{ inputs.phase }}"
     env:
@@ -42,7 +95,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Validate reviewed PR revision
-        timeout-minutes: 55
+        timeout-minutes: 95
         run: bash .github/minimax-pr-validate.sh
       - name: Save validation evidence
         if: always()
@@ -62,7 +115,10 @@ jobs:
           fi
 
   ab:
-    if: github.repository == 'ajith-sirra-amd/tokenspeed' && inputs.phase == 'ab'
+    needs: [prepare, validate]
+    if: >-
+      always() && needs.prepare.result == 'success' &&
+      (inputs.phase == 'ab' || (inputs.phase == 'qualify' && needs.validate.result == 'success'))
     name: MI350X TP4 | BF16 vs NVFP4 vs MXFP4
     runs-on: [self-hosted, Linux, X64, mi350x-02]
     timeout-minutes: 120
@@ -80,9 +136,9 @@ jobs:
           for trial in 1-bfloat16 2-nvfp4 3-mxfp4 4-mxfp4 5-nvfp4 6-bfloat16; do
             export VALIDATION_CASE="$trial"
             export INDEX_DTYPE="${trial#*-}"
-            export PR_SOURCE=3803d0450b8b09d3a34f564239c59e9ba048c658
+            export PR_SOURCE=8756d8cba1ee50e1eba0fed12d7ddee0f554cf11
             if [[ "$INDEX_DTYPE" == mxfp4 ]]; then
-              export PR_SOURCE=7907f3c692c042a3cda5489ea75463730899a2e5
+              export PR_SOURCE=7f35d96e1641c21a84be5aee9785aa5122925259
             fi
             bash .github/minimax-pr-validate.sh
           done

@@ -1,8 +1,10 @@
 # MiniMax PR checks on MI350X
 
 This fork-only manual workflow validates the pinned heads of #4803 and #4806
-in sequence on `tokenspeed-mi350x-02`. Select `kernels`, then `serving`, then
-`accuracy` after checking each result. It runs no performance or agentic workload.
+in sequence on `tokenspeed-mi350x-02`. Select `qualify` to run kernel checks,
+fresh TP4/TP8 serving, and full accuracy for both heads; fixed-length A/B runs
+automatically only after both pass. Individual phases remain available. No
+agentic workload runs here.
 
 Each job records the exact source SHA and image, copies reviewed Python sources
 into both the installed packages and image checkout, and refuses to allocate GPUs
@@ -15,9 +17,12 @@ revision, verify its SHA256, and stage it with the checkpoint tokenizer. They
 verify identical prompt tokenization, start fresh TP4 and TP8 servers, confirm the requested Gluon
 provider, and verify prefix reuse. Accuracy uses all 1,319 GSM8K questions,
 real DSpark acceptance, a 95% floor, and an independent recount of saved answers.
-The CPU evaluation client uses the repository's `uv` installation method with
-a persistent download cache and a five-minute setup deadline before GPU admission.
-MI355X is still required for the performance comparison.
+A GitHub-hosted CPU job builds an offline EvalScope wheelhouse and caches the
+pinned GSM8K train/test data. A CPU-only container on MI350X installs matching
+Triton/SMG packages and rebuilds the engine from the reviewed source, then creates
+one immutable image shared by all GPU phases. This avoids dependency resolution
+on the GPU validation path and keeps native bindings aligned with the Python code.
+MI355X measurements remain separate from these MI350X percentage comparisons.
 
 ## Fixed-length A/B
 

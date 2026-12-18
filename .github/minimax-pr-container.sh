@@ -23,6 +23,12 @@ set -Eeuo pipefail
 python3 /checks/minimax-pr-install.py
 cd /workspace
 python3 -m pip freeze > /results/packages.txt
+if [[ "$VALIDATION_PHASE" == qualify ]]; then
+    for phase in kernels serving accuracy; do
+        VALIDATION_PHASE="$phase" bash /checks/minimax-pr-container.sh
+    done
+    exit 0
+fi
 case "$VALIDATION_PHASE" in
 kernels)
     tests=(tokenspeed-kernel/test/ops/test_msa_nvfp4_index.py tokenspeed-kernel/test/amd/gfx950/ops/attention/test_gluon_msa_nvfp4_indexer.py)
@@ -55,7 +61,7 @@ accuracy)
     python3 /checks/minimax-index-serving.py --verify-only
     cp /checks/minimax-index-gsm8k.yaml /workspace/.github/minimax-index-gsm8k.yaml
     set +e
-    python3 test/ci_system/pipeline.py execute --config .github/minimax-index-gsm8k.yaml --runner amd-mi35x-4gpu-test --result-json /results/pipeline.json
+    python3 test/ci_system/pipeline.py execute --config .github/minimax-index-gsm8k.yaml --runner amd-mi350-4gpu --result-json /results/pipeline.json
     result=$?
     set -e
     if [[ -f .ci-artifacts/server.log ]]; then cp .ci-artifacts/server.log /results/server.log; fi

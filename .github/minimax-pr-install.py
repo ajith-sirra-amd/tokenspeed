@@ -29,6 +29,16 @@ from pathlib import Path
 
 source_root = Path("/candidate")
 checkout = Path("/workspace")
+engine_spec = importlib.util.spec_from_file_location(
+    "engine_cache", source_root / "test/ci_system/engine_cache.py"
+)
+engine_module = importlib.util.module_from_spec(engine_spec)
+engine_spec.loader.exec_module(engine_module)
+build_record = json.loads(Path("/opt/ts-minimax-build.json").read_text())
+assert (
+    engine_module.source_digest(source_root) == build_record["engine_digest"]
+), "Native engine sources do not match the validation image"
+
 shutil.copytree(source_root, checkout, dirs_exist_ok=True)
 record = {"source": os.environ["PR_SOURCE"], "roots": {}}
 for package, relative in (
